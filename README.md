@@ -27,7 +27,9 @@ Set `TELEGRAM_BOT_TOKEN`, `FRONTEND_URL`, `DATABASE_URL`, and a strong
 invalidates existing browser sessions, which can log in again. Deploy the HTTPS React
 origin, run the two migrations once, and configure that exact origin as the
 bot's Web App domain. Set `REACT_APP_API_URL` and `REACT_APP_SOCKET_URL` before
-building the frontend. The `public/_redirects` rule serves `index.html` for
+building the frontend. `REACT_APP_SOCKET_URL` must be the backend origin
+(for example, `https://backend.example.com`), without `/socket` or
+`/socket.io`. The `public/_redirects` rule serves `index.html` for
 deep links such as `/play`, `/deposit`, `/withdraw`, and `/profile`.
 
 Telegram-linked accounts are found by verified Telegram ID and phone. Existing

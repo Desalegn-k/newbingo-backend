@@ -90,18 +90,48 @@ ORDER BY b.entry_fee ASC;
 // controller/bingocontroller.js
 // controller/bingocontroller.js
 const countdownIntervals = {};
+const countdownStarting = new Set();
 
 exports.startCountdown = async (req, res) => {
-  try {
-    const { room_id, seconds = 60 } = req.body;
+  const { room_id, seconds = 60 } = req.body;
+  const roomKey = String(room_id);
+  const countdownSeconds = Number(seconds);
 
+  if (room_id === undefined || room_id === null || !Number.isInteger(countdownSeconds) || countdownSeconds < 1) {
+    return res.status(400).json({ msg: "A room and a positive countdown are required." });
+  }
+
+  if (countdownIntervals[roomKey]) {
+    return res.json({
+      success: false,
+      status: "countdown",
+      seconds: countdownIntervals[roomKey].secondsLeft,
+      msg: "Countdown already started",
+    });
+  }
+  if (countdownStarting.has(roomKey)) {
+    return res.json({
+      success: false,
+      status: "countdown",
+      seconds: countdownSeconds,
+      msg: "Countdown is starting",
+    });
+  }
+  countdownStarting.add(roomKey);
+
+  try {
     const [[room]] = await db.query(
       "SELECT status FROM bingo_rooms WHERE id=?",
       [room_id],
     );
     if (!room) return res.status(404).json({ msg: "Room not found" });
     if (room.status === "countdown" || room.status === "started") {
-      return res.json({ success: false, msg: "Countdown already started" });
+      return res.json({
+        success: false,
+        status: room.status,
+        seconds: countdownSeconds,
+        msg: "Countdown already started",
+      });
     }
 
     await db.query("UPDATE bingo_rooms SET status='countdown' WHERE id=?", [
@@ -109,14 +139,20 @@ exports.startCountdown = async (req, res) => {
     ]);
 
     const io = req.io;
-    io.to(`room_${room_id}`).emit("countdown_started", { seconds });
+    io.to(`room_${room_id}`).emit("countdown_started", {
+      room_id,
+      seconds: countdownSeconds,
+    });
 
-    let secondsLeft = seconds;
+    let secondsLeft = countdownSeconds;
 
     // Create interval and store with restarted = false
     const intervalId = setInterval(async () => {
       secondsLeft--;
-      io.to(`room_${room_id}`).emit("countdown_tick", secondsLeft);
+      io.to(`room_${room_id}`).emit("countdown_tick", {
+        room_id,
+        seconds: secondsLeft,
+      });
 
       // Update memory
       if (countdownIntervals[room_id]) {
@@ -152,24 +188,32 @@ exports.startCountdown = async (req, res) => {
           if (!countdownData?.restarted) {
             // First failure – restart countdown once
             io.to(`room_${room_id}`).emit("countdown_restarting", {
+              room_id,
               reason: "Not enough players. Restarting countdown...",
             });
 
             // Restart countdown with original seconds
-            const newSeconds = seconds; // or use a fixed value like 60
+            const newSeconds = countdownSeconds; // or use a fixed value like 60
             await db.query(
               "UPDATE bingo_rooms SET status='countdown' WHERE id=?",
               [room_id],
             );
 
             io.to(`room_${room_id}`).emit("countdown_started", {
+              room_id,
               seconds: newSeconds,
             });
 
             let newSecondsLeft = newSeconds;
             const newIntervalId = setInterval(async () => {
               newSecondsLeft--;
-              io.to(`room_${room_id}`).emit("countdown_tick", newSecondsLeft);
+              io.to(`room_${room_id}`).emit("countdown_tick", {
+                room_id,
+                seconds: newSecondsLeft,
+              });
+              if (countdownIntervals[room_id]) {
+                countdownIntervals[room_id].secondsLeft = newSecondsLeft;
+              }
 
               if (newSecondsLeft <= 0) {
                 clearInterval(newIntervalId);
@@ -217,6 +261,7 @@ exports.startCountdown = async (req, res) => {
                   );
 
                   io.to(`room_${room_id}`).emit("countdown_cancelled", {
+                    room_id,
                     reason:
                       "Not enough players(only You.Back to home and Try again.",
                   });
@@ -253,6 +298,7 @@ exports.startCountdown = async (req, res) => {
             );
 
             io.to(`room_${room_id}`).emit("countdown_cancelled", {
+              room_id,
               reason: "Not enough players. Game cancelled.",
             });
           }
@@ -263,10 +309,12 @@ exports.startCountdown = async (req, res) => {
     // Store interval + secondsLeft + restarted flag
     countdownIntervals[room_id] = { intervalId, secondsLeft, restarted: false };
 
-    res.json({ success: true });
+    res.json({ success: true, status: "countdown", seconds: countdownSeconds });
   } catch (err) {
     console.error(err);
     res.status(500).json({ msg: "Server error" });
+  } finally {
+    countdownStarting.delete(roomKey);
   }
 };
 

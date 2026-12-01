@@ -58,7 +58,7 @@ function configureSocket(io) {
     connectedSockets.add(socket.id);
     activePlayerSockets.set(identityKey, connectedSockets);
 
-    socket.on("join_room", async ({ room_id } = {}) => {
+    socket.on("join_room", async ({ room_id } = {}, acknowledge) => {
       if (room_id === undefined || room_id === null) return;
       try {
         const [players] = await db.query(
@@ -67,14 +67,21 @@ function configureSocket(io) {
         );
         if (players.length === 0) {
           socket.emit("room_join_error", { message: "Join the room first." });
+          if (typeof acknowledge === "function") {
+            acknowledge({ success: false });
+          }
           return;
         }
         socket.join(`room_${room_id}`);
+        if (typeof acknowledge === "function") acknowledge({ success: true });
       } catch (error) {
         console.error("Unable to join socket room:", error);
         socket.emit("room_join_error", {
           message: "Unable to join the room.",
         });
+        if (typeof acknowledge === "function") {
+          acknowledge({ success: false });
+        }
       }
     });
 

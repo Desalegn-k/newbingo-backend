@@ -687,7 +687,18 @@ exports.getRoomState = async (req, res) => {
     [room_id]
   );
 
-  res.json({ room, players });
+  const currentPlayer =
+    players.find(
+      (player) => String(player.user_id) === String(req.user.id),
+    ) || null;
+  const gameState = require("../socket/engine").getGameState(room_id);
+
+  res.json({
+    room,
+    players,
+    current_player: currentPlayer,
+    game_state: gameState,
+  });
 };
 
 exports.getRoomHistory = async (req, res) => {

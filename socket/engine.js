@@ -181,3 +181,14 @@ exports.scheduleRoomStart = (io, room_id, start_time) => {
   const diff = Math.max(0, start - now);
   setTimeout(() => exports.startGameEngine(io, room_id), diff);
 };
+
+exports.getGameState = (room_id) => {
+  const game = activeGames[room_id];
+  if (!game) return null;
+
+  const drawn = game.sequence.slice(0, game.drawIndex);
+  return {
+    drawn,
+    latest: drawn.length ? drawn[drawn.length - 1] : null,
+  };
+};

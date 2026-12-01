@@ -4,10 +4,6 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/userModel");
 const { sendOtpEmail } = require("../utils/emailService");
-const {
-  getTelegramRegistrationByToken,
-  hashToken,
-} = require("../utils/telegramRegistration");
 const { validatePhoneByCountry } = require("../utils/phoneValidation");
 
 // 1️⃣ Send OTP
@@ -50,18 +46,8 @@ const { validatePhoneByCountry } = require("../utils/phoneValidation");
 // Register new user
 // ----------------------------------------------------------------------
 exports.register = async (req, res) => {
-  let connection;
-  let transactionStarted = false;
-
   try {
-    const {
-      username,
-      phone: submittedPhone,
-      email,
-      password,
-      telegram_token: telegramToken,
-    } = req.body;
-    let phone = submittedPhone;
+    const { username, phone, email, password } = req.body;
     const normalizedEmail =
       typeof email === "string" && email.trim()
         ? email.trim().toLowerCase()
@@ -72,7 +58,7 @@ exports.register = async (req, res) => {
       !username.trim() ||
       typeof password !== "string" ||
       !password ||
-      (!telegramToken && !phone)
+      !phone
     )
       return res.status(400).json({ message: "All fields required" });
 
@@ -84,57 +70,19 @@ exports.register = async (req, res) => {
       return res.status(400).json({ message: "Invalid email address" });
     }
 
-    let queryExecutor = db;
-    if (telegramToken) {
-      connection = await db.getConnection();
-      await connection.beginTransaction();
-      transactionStarted = true;
-      queryExecutor = connection;
-
-      const registration = await getTelegramRegistrationByToken(
-        telegramToken,
-        connection,
-        true,
-      );
-      if (!registration) {
-        await connection.rollback();
-        transactionStarted = false;
-        return res.status(400).json({
-          message: "Telegram registration link is invalid or has expired.",
-        });
-      }
-
-      phone = registration.phone;
-      if (submittedPhone && submittedPhone !== phone) {
-        await connection.rollback();
-        transactionStarted = false;
-        return res.status(400).json({
-          message: "The phone number does not match the verified Telegram contact.",
-        });
-      }
-    }
-
     // ---- Phone validation ----
     if (typeof phone !== "string" || !validatePhoneByCountry(phone)) {
-      if (transactionStarted) {
-        await connection.rollback();
-        transactionStarted = false;
-      }
       return res.status(400).json({
         message: "Invalid phone number format for the selected country.",
       });
     }
 
     // Check if phone already exists
-    const [existingUsers] = await queryExecutor.query(
+    const [existingUsers] = await db.query(
       "SELECT phone, email FROM users WHERE phone = ? OR (? IS NOT NULL AND LOWER(email) = ?)",
       [phone, normalizedEmail, normalizedEmail],
     );
     if (existingUsers.some((user) => String(user.phone) === String(phone))) {
-      if (transactionStarted) {
-        await connection.rollback();
-        transactionStarted = false;
-      }
       return res.status(400).json({ message: "Phone already registered" });
     }
     if (
@@ -143,10 +91,6 @@ exports.register = async (req, res) => {
         (user) => user.email?.toLowerCase() === normalizedEmail,
       )
     ) {
-      if (transactionStarted) {
-        await connection.rollback();
-        transactionStarted = false;
-      }
       return res.status(400).json({ message: "Email already registered" });
     }
 
@@ -166,28 +110,10 @@ exports.register = async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, 10);
 
     // Insert user
-    await queryExecutor.query(
+    await db.query(
       "INSERT INTO users (username, phone, email, password, otp, referral_code, is_verified) VALUES (?, ?, ?, ?, ?, ?, ?)",
       [username, phone, normalizedEmail, hashedPassword, null, referralCode, 1],
     );
-
-    if (telegramToken) {
-      const [tokenUpdate] = await connection.query(
-        `UPDATE telegram_registration_tokens
-         SET used_at = UTC_TIMESTAMP()
-         WHERE token_hash = ? AND used_at IS NULL AND expires_at > UTC_TIMESTAMP()`,
-        [hashToken(telegramToken)],
-      );
-      if (tokenUpdate.affectedRows !== 1) {
-        await connection.rollback();
-        transactionStarted = false;
-        return res.status(400).json({
-          message: "Telegram registration link is invalid or has expired.",
-        });
-      }
-      await connection.commit();
-      transactionStarted = false;
-    }
 
     res.status(200).json({
       success: true,
@@ -196,35 +122,8 @@ exports.register = async (req, res) => {
       email: normalizedEmail,
     });
   } catch (error) {
-    if (transactionStarted && connection) {
-      try {
-        await connection.rollback();
-      } catch (rollbackError) {
-        console.error("Telegram registration rollback failed:", rollbackError);
-      }
-    }
     console.error("❌ Registration Error:", error);
     res.status(500).json({ message: "Server error" });
-  } finally {
-    if (connection) connection.release();
-  }
-};
-
-exports.getTelegramRegistration = async (req, res) => {
-  try {
-    const registration = await getTelegramRegistrationByToken(
-      req.body?.token,
-    );
-    if (!registration) {
-      return res.status(400).json({
-        message: "Telegram registration link is invalid or has expired.",
-      });
-    }
-
-    return res.json({ phone: registration.phone });
-  } catch (error) {
-    console.error("Telegram registration token lookup failed:", error);
-    return res.status(500).json({ message: "Unable to verify registration link." });
   }
 };
 
@@ -263,7 +162,7 @@ exports.login = async (req, res) => {
         main_balance: user.main_balance,
         role: user.role,
       },
-      "secret123",
+      process.env.JWT_SECRET,
       { expiresIn: "1d" }
     );
 
@@ -367,7 +266,7 @@ exports.login = async (req, res) => {
         role: user.role, // 👈 added role
         
       },
-      "secret123",
+      process.env.JWT_SECRET,
       { expiresIn: "1d" }
     );
 
@@ -391,7 +290,9 @@ exports.login = async (req, res) => {
 exports.getProfile = async (req, res) => {
   try {
     const [users] = await db.query(
-      "SELECT id, username, phone, referral_code FROM users WHERE id = ?",
+      `SELECT id, username, first_name, last_name, telegram_username,
+              phone, main_balance, bonus_balance, referral_code
+       FROM users WHERE id = ?`,
       [req.user.id]
     );
 

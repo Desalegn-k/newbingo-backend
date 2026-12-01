@@ -6,7 +6,6 @@ const { verifyToken } = require("../middleware/authMiddleware");
 const {
   // sendOTP,
   register,
-  getTelegramRegistration,
   verifyOTP,
   login,
   getProfile,
@@ -20,7 +19,6 @@ const verifyAdmin = require("../middleware/verifyAdmin");
 
 // router.post("/send-otp", sendOTP);
 router.post("/register", register);
-router.post("/telegram-registration/verify", getTelegramRegistration);
 router.post("/verify-otp", verifyOTP);
 router.post("/login", login);
 //to get user data from the table
@@ -28,14 +26,19 @@ router.post("/login", login);
 router.get("/me", verifyToken, async (req, res) => {
   try {
     const [rows] = await db.query(
-      "SELECT id, phone, main_balance, role,username FROM users WHERE id = ?",
+      `SELECT id, telegram_id, telegram_username, first_name, last_name,
+              phone, username, main_balance, bonus_balance, role
+       FROM users WHERE id = ?`,
       [req.user.id]
     );
 
     if (rows.length === 0)
       return res.status(404).json({ message: "User not found" });
 
-    return res.json(rows[0]);
+    return res.json({
+      ...rows[0],
+      telegramId: rows[0].telegram_id,
+    });
   } catch (err) {
     console.log(err);
     return res.status(500).json({ message: "Server error" });
@@ -51,8 +54,8 @@ router.put("/update-profile", verifyToken, updateProfile);
 
 //create admin
 
-router.post("/create-admin",   createAdmin);
+router.post("/create-admin", verifyToken, verifyAdmin, createAdmin);
 // get user list
-router.get("/get-users", getAllUsers);
+router.get("/get-users", verifyToken, verifyAdmin, getAllUsers);
 
 module.exports = router;

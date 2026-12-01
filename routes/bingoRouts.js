@@ -11,8 +11,8 @@ const verifyAdmin = require("../middleware/verifyAdmin");
 
 // PUBLIC ROUTES (no auth needed)
 // Create room (admin can hit this)
-router.post("/create-room", bingo.createRoom);
-router.post("/start", bingo.startCountdown);
+router.post("/create-room", verifyToken, verifyAdmin, bingo.createRoom);
+router.post("/start", verifyToken, bingo.startCountdown);
 
 router.get("/current-countdown/:room_id", bingo.getCurrentCountdown);
 
@@ -43,7 +43,7 @@ router.get("/prize/:roomId", bingo.getPrize);
 router.get("/admin/history", verifyToken, verifyAdmin, bingo.getRoomHistory);
 
 // Get room state
-router.get("/state", bingo.getRoomState);
+router.get("/state", verifyToken, bingo.getRoomState);
 router.get("/my-active-game", verifyToken, bingo.getMyActiveGame);
 router.get("/my-history", verifyToken, bingo.getMyHistory);
 

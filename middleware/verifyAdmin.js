@@ -1,22 +1,19 @@
-const jwt = require("jsonwebtoken");
+const { verifyToken } = require("./authMiddleware");
 
-module.exports = function (req, res, next) {
-  const token = req.headers.authorization?.split(" ")[1];
-
-  if (!token)
-    return res.status(401).json({ msg: "Access denied. No token provided." });
-
-  try {
-    const decoded = jwt.verify(token, "secret123");
-
-    // Check if the user is admin
-    if (decoded.role !== "admin") {
+function requireAdmin(req, res, next) {
+  if (req.user) {
+    if (req.user.role !== "admin") {
       return res.status(403).json({ msg: "Access denied. Admin only." });
     }
-
-    req.user = decoded; // save decoded data for next controllers
-    next();
-  } catch (err) {
-    return res.status(400).json({ msg: "Invalid token" });
+    return next();
   }
-};
+
+  return verifyToken(req, res, () => {
+    if (req.user.role !== "admin") {
+      return res.status(403).json({ msg: "Access denied. Admin only." });
+    }
+    return next();
+  });
+}
+
+module.exports = requireAdmin;

@@ -492,20 +492,26 @@ exports.confirmCard = async (req, res) => {
     }
 
     const [[user]] = await connection.query(
-      "SELECT main_balance FROM users WHERE id=? FOR UPDATE",
+      "SELECT main_balance, bonus_balance FROM users WHERE id=? FOR UPDATE",
       [user_id],
     );
     if (!user) return await reject(404, "User not found");
 
     const main_balance = Number(user.main_balance);
+    const bonus_balance = Number(user.bonus_balance || 0);
     const entry_fee = Number(room.entry_fee);
-    if (main_balance < entry_fee) {
+    const bonusDeduction = Math.min(bonus_balance, entry_fee);
+    const mainDeduction = entry_fee - bonusDeduction;
+    if (main_balance < mainDeduction) {
       return await reject(400, "Insufficient balance");
     }
 
     await connection.query(
-      "UPDATE users SET main_balance = main_balance - ? WHERE id=?",
-      [entry_fee, user_id],
+      `UPDATE users
+       SET bonus_balance = COALESCE(bonus_balance, 0) - ?,
+           main_balance = main_balance - ?
+       WHERE id = ?`,
+      [bonusDeduction, mainDeduction, user_id],
     );
 
     const [[{ count: playersCount }]] = await connection.query(

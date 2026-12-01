@@ -5,56 +5,57 @@ const bcrypt = require("bcryptjs");
 
 
 exports.directWithdraw = async (req, res) => {
-  const { phone, amount, method } = req.body;
-  // method = "telebirr" or "cbebirr"
-
-  if (!phone || !amount || !method)
+  const { amount, method } = req.body;
+  const withdrawAmount = Number(amount);
+  if (!amount || !method)
     return res.status(400).json({ msg: "All fields required" });
+  if (!Number.isFinite(withdrawAmount) || withdrawAmount < 100) {
+    return res.status(400).json({ msg: "Minimum withdraw is 100 ETB" });
+  }
+  if (!["telebirr", "cbebirr"].includes(method)) {
+    return res.status(400).json({ msg: "Invalid withdrawal method" });
+  }
 
+  let connection;
   try {
-    const [rows] = await db.query(
-      "SELECT main_balance FROM users WHERE phone = ?",
-      [phone]
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    const [[user]] = await connection.query(
+      "SELECT phone, main_balance FROM users WHERE id = ? FOR UPDATE",
+      [req.user.id],
     );
-
-    if (rows.length === 0)
+    if (!user) {
+      await connection.rollback();
       return res.status(404).json({ msg: "User not found" });
-
-    // const balance = rows[0].main_balance;
-    const balance = Number(rows[0].main_balance);
-    const withdrawAmount = Number(amount);
-
-    console.log(balance);
-    console.log(amount);
-
-    if (balance < withdrawAmount)
+    }
+    if (Number(user.main_balance) < withdrawAmount) {
+      await connection.rollback();
       return res.status(400).json({ msg: "Insufficient Balance" });
-    if (withdrawAmount < 100)
-      return res.status(400).json({ msg: "Minimum withdraw is 100 ETB" });
+    }
 
-    // deduct balance
-    await db.query(
-      "UPDATE users SET main_balance = main_balance - ? WHERE phone = ?",
-      [amount, phone]
+    await connection.query(
+      "UPDATE users SET main_balance = main_balance - ? WHERE id = ?",
+      [withdrawAmount, req.user.id],
     );
-    // 2️⃣ Insert record into direct_withdraws table
-    await db.query(
+    await connection.query(
       `
       INSERT INTO direct_withdraws 
       ( phone ,amount, method)
       VALUES (  ?, ?, ?)
       `,
-      [ phone, amount, method ]
+      [user.phone, withdrawAmount, method],
     );
- 
-
+    await connection.commit();
 
     return res.json({
       msg: "Direct withdrawal successful. The balance will be added to your account in a few minutes.",
     });
   } catch (err) {
-    console.log(err);
+    if (connection) await connection.rollback();
+    console.error("Direct withdrawal failed:", err);
     return res.status(500).json({ msg: "Server error" });
+  } finally {
+    if (connection) connection.release();
   }
 };
 // write admin controllers to get withdraw requests

@@ -508,22 +508,29 @@ exports.confirmCard = async (req, res) => {
       [room_id],
     );
     if (!room) return await reject(404, "Room not found");
+
+    const [[player]] = await connection.query(
+      "SELECT id, prize, selected_number FROM bingo_players WHERE room_id=? AND user_id=? ORDER BY id LIMIT 1 FOR UPDATE",
+      [room_id, user_id],
+    );
+    if (player && Number(player.prize) > 0) {
+      await connection.commit();
+      return res.json({
+        message: "Already confirmed",
+        prize: Number(player.prize),
+        alreadyConfirmed: true,
+        room_status: room.status,
+      });
+    }
+
     if (room.status !== "waiting" && room.status !== "countdown") {
       return await reject(
         400,
         "Cannot confirm now. Room is not open for joining.",
       );
     }
-
-    const [[player]] = await connection.query(
-      "SELECT id, prize, selected_number FROM bingo_players WHERE room_id=? AND user_id=? ORDER BY id LIMIT 1 FOR UPDATE",
-      [room_id, user_id],
-    );
     if (!player || player.selected_number === null) {
       return await reject(400, "Select a card first.");
-    }
-    if (Number(player.prize) > 0) {
-      return await reject(400, "Already confirmed");
     }
 
     const [taken] = await connection.query(

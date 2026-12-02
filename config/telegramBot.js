@@ -94,8 +94,9 @@ function getMainMenuKeyboard(text) {
   const depositUrl = getFrontendUrl("/deposit");
   const withdrawUrl = getFrontendUrl("/withdraw");
   const profileUrl = getFrontendUrl("/profile");
+    const howToPlayUrl = getFrontendUrl("/how-to-play");
 
-  if (!playUrl || !depositUrl || !withdrawUrl || !profileUrl) return null;
+  if (!playUrl || !depositUrl || !withdrawUrl || !profileUrl || !howToPlayUrl) return null;
 
   return new InlineKeyboard()
     .webApp(text.play, playUrl)
@@ -107,6 +108,7 @@ function getMainMenuKeyboard(text) {
     .text(text.mainMenu, "main_menu")
     .text(text.changeLanguage, "change_language")
     .row()
+    .webApp(text.howToPlay, howToPlayUrl)
     .url(text.support, SUPPORT_URL);
 }
 

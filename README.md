@@ -16,7 +16,8 @@ The grammY bot lives in `config/telegramBot.js`, the Web App HMAC verifier in
 4. To launch from Telegram, expose the React development server over HTTPS,
    set `FRONTEND_URL` to that HTTPS origin, and configure the bot's Web App
    domain with BotFather. Start the bot, send `/start`, share your own phone,
-   and try `/menu` plus each Mini App route.
+   then try `/menu`, the main-menu restart button, the English/Amharic language
+   selector, the support button, and each Mini App route.
 5. Backend auth tests run with `npm test` from `bingo-backend`; frontend
    production compilation runs with `npm run build` from `bingo-frontend`.
 

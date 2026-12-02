@@ -14,6 +14,8 @@ const {
   updateProfile,
   createAdmin,
   getAllUsers,
+  updateUserByAdmin,
+  deleteUserByAdmin,
 } = require("../controllers/userController");
 const verifyAdmin = require("../middleware/verifyAdmin");
 
@@ -57,5 +59,7 @@ router.put("/update-profile", verifyToken, updateProfile);
 router.post("/create-admin", verifyToken, verifyAdmin, createAdmin);
 // get user list
 router.get("/get-users", verifyToken, verifyAdmin, getAllUsers);
+router.put("/admin/users/:id", verifyToken, verifyAdmin, updateUserByAdmin);
+router.delete("/admin/users/:id", verifyToken, verifyAdmin, deleteUserByAdmin);
 
 module.exports = router;

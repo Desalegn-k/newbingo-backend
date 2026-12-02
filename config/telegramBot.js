@@ -37,7 +37,7 @@ const translations = {
   am: {
     menuUnavailable: "Mini App አልተዘጋጀም። እባክዎ ቆይተው እንደገና ይሞክሩ።",
     welcome: (name, user) =>
-      `ወደ Desu Bingo እንኳን በደህና መጡ፣ ${name || user.username}!\n\n` +
+      `ወደ Bright Bingo እንኳን በደህና መጡ፣ ${name || user.username}!\n\n` +
       `📱 ስልክ: ${user.phone}\n` +
       `💰 ዋና ቀሪ ሂሳብ: ${user.main_balance}\n` +
       `🎁 የቦነስ ቀሪ ሂሳብ: ${user.bonus_balance}`,
@@ -54,7 +54,7 @@ const translations = {
     amharic: "አማርኛ",
     privateStart: "ለመመዝገብ እባክዎ ከቦቱ ጋር በግል ውይይት ይክፈቱ።",
     privateMenu: "ማውጫውን ለመጠቀም እባክዎ ከቦቱ ጋር በግል ውይይት ይክፈቱ።",
-    register: "ወደ Desu Bingo እንኳን በደህና መጡ! ለመመዝገብና Mini App ለመክፈት የራስዎን ስልክ ቁጥር ያጋሩ።",
+    register: "ወደ Bright Bingo እንኳን በደህና መጡ! ለመመዝገብና Mini App ለመክፈት የራስዎን ስልክ ቁጥር ያጋሩ።",
     registerFirst: "እባክዎ የራስዎን ስልክ ቁጥር በማጋራት መጀመሪያ ይመዝገቡ።",
     sharePhone: "📱 ስልክ ቁጥር ያጋሩ",
     shareOwnPhone: "እባክዎ ከታች ባለው ቁልፍ የራስዎን ስልክ ቁጥር ያጋሩ።",

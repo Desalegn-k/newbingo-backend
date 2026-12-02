@@ -9,7 +9,7 @@ const translations = {
   en: {
     menuUnavailable: "The Mini App is not configured yet. Please try again later.",
     welcome: (name, user) =>
-      `Welcome to Desu Bingo, ${name || user.username}!\n\n` +
+      `Welcome to Bright Bingo, ${name || user.username}!\n\n` +
       `📱 Phone: ${user.phone}\n` +
       `💰 Main balance: ${user.main_balance}\n` +
       `🎁 Bonus balance: ${user.bonus_balance}`,
@@ -26,7 +26,7 @@ const translations = {
     amharic: "አማርኛ",
     privateStart: "Please open a private chat with this bot to register.",
     privateMenu: "Please open a private chat with this bot to use the menu.",
-    register: "Welcome to Desu Bingo! Share your own phone number to register and open the Mini App.",
+    register: "Welcome to Briht Bingo! Share your own phone number to register and open the Mini App.",
     registerFirst: "Please register first by sharing your own phone number.",
     sharePhone: "📱 Share Phone Number",
     shareOwnPhone: "Please share your own phone number using the button below.",

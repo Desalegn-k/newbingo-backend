@@ -2,7 +2,7 @@ const { Bot, InlineKeyboard, Keyboard } = require("grammy");
 const User = require("../models/userModel");
 const { normalizeTelegramPhone } = require("../utils/phoneValidation");
 
-const SUPPORT_URL = "https://t.me/DesuBingoSupporter";
+const SUPPORT_URL = "https://t.me/BrightBingoSupporter";
 const userLanguages = new Map();
 
 const translations = {

@@ -92,6 +92,44 @@ ORDER BY b.entry_fee ASC;
 const countdownIntervals = {};
 const countdownStarting = new Set();
 
+async function refundConfirmedRoomCards(roomId) {
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [[room]] = await connection.query(
+      "SELECT entry_fee FROM bingo_rooms WHERE id = ? FOR UPDATE",
+      [roomId],
+    );
+    if (!room) throw new Error(`Room ${roomId} was not found during refund`);
+
+    await connection.query(
+      `UPDATE users u
+       JOIN (
+         SELECT user_id, COUNT(*) AS card_count
+         FROM bingo_player_cards
+         WHERE room_id = ? AND is_confirmed = 1
+         GROUP BY user_id
+       ) confirmed_cards ON confirmed_cards.user_id = u.id
+       SET u.main_balance = u.main_balance + (? * confirmed_cards.card_count)`,
+      [roomId, room.entry_fee],
+    );
+    await connection.query(
+      "UPDATE bingo_player_cards SET is_confirmed = 0, prize = 0 WHERE room_id = ?",
+      [roomId],
+    );
+    await connection.query(
+      "UPDATE bingo_players SET prize = 0 WHERE room_id = ?",
+      [roomId],
+    );
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 exports.startCountdown = async (req, res) => {
   const { room_id, seconds = 60 } = req.body;
   const roomKey = String(room_id);
@@ -168,7 +206,7 @@ exports.startCountdown = async (req, res) => {
         // ✅ Check number of confirmed players (prize > 0)
         // ------------------------------------------------------------
         const [[{ count: confirmedCount }]] = await db.query(
-          "SELECT COUNT(*) AS count FROM bingo_players WHERE room_id = ? AND prize > 0",
+          "SELECT COUNT(DISTINCT user_id) AS count FROM bingo_player_cards WHERE room_id = ? AND is_confirmed = 1",
           [room_id],
         );
 
@@ -221,7 +259,7 @@ exports.startCountdown = async (req, res) => {
 
                 // Check player count again
                 const [[{ count: finalCount }]] = await db.query(
-                  "SELECT COUNT(*) AS count FROM bingo_players WHERE room_id = ? AND prize > 0",
+                  "SELECT COUNT(DISTINCT user_id) AS count FROM bingo_player_cards WHERE room_id = ? AND is_confirmed = 1",
                   [room_id],
                 );
 
@@ -244,21 +282,7 @@ exports.startCountdown = async (req, res) => {
                     [room_id],
                   );
 
-                  // Refund entry fee to each confirmed player
-                  await db.query(
-                    `UPDATE users u
-                     JOIN bingo_players bp ON u.id = bp.user_id
-                     JOIN bingo_rooms r ON bp.room_id = r.id
-                     SET u.main_balance = u.main_balance + r.entry_fee
-                     WHERE bp.room_id = ? AND bp.prize > 0`,
-                    [room_id],
-                  );
-
-                  // Reset prizes to 0
-                  await db.query(
-                    "UPDATE bingo_players SET prize = 0 WHERE room_id = ?",
-                    [room_id],
-                  );
+                  await refundConfirmedRoomCards(room_id);
 
                   io.to(`room_${room_id}`).emit("countdown_cancelled", {
                     room_id,
@@ -282,20 +306,7 @@ exports.startCountdown = async (req, res) => {
               [room_id],
             );
 
-            // Refund confirmed players
-            await db.query(
-              `UPDATE users u
-               JOIN bingo_players bp ON u.id = bp.user_id
-               JOIN bingo_rooms r ON bp.room_id = r.id
-               SET u.main_balance = u.main_balance + r.entry_fee
-               WHERE bp.room_id = ? AND bp.prize > 0`,
-              [room_id],
-            );
-
-            await db.query(
-              "UPDATE bingo_players SET prize = 0 WHERE room_id = ?",
-              [room_id],
-            );
+            await refundConfirmedRoomCards(room_id);
 
             io.to(`room_${room_id}`).emit("countdown_cancelled", {
               room_id,
@@ -435,52 +446,134 @@ exports.selectCard = async (req, res) => {
   const user_id = req.user.id;
   const { room_id, card_number } = req.body;
 
-  if (!card_number)
-    return res.status(400).json({ message: "Card number is required" });
+  const cardNumber = Number(card_number);
+  if (!Number.isInteger(cardNumber) || cardNumber < 1 || cardNumber > 100) {
+    return res.status(400).json({ message: "Choose a card number from 1 to 100." });
+  }
 
+  let connection;
+  let response;
   try {
-    const [[player]] = await db.query(
-      "SELECT prize FROM bingo_players WHERE room_id = ? AND user_id = ?",
-      [room_id, user_id],
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    const [[room]] = await connection.query(
+      "SELECT status FROM bingo_rooms WHERE id = ? FOR UPDATE",
+      [room_id],
     );
-    if (player && Number(player.prize) > 0) {
-      return res.status(400).json({ message: "Card is already confirmed." });
+    if (!room) {
+      await connection.rollback();
+      return res.status(404).json({ message: "Room not found." });
+    }
+    if (!["waiting", "countdown"].includes(room.status)) {
+      await connection.rollback();
+      return res.status(400).json({ message: "Card selection is closed." });
     }
 
-    const [taken] = await db.query(
-      "SELECT user_id FROM bingo_players WHERE room_id = ? AND selected_number = ? AND prize > 0",
-      [room_id, card_number]
+    const [[player]] = await connection.query(
+      "SELECT id FROM bingo_players WHERE room_id = ? AND user_id = ? FOR UPDATE",
+      [room_id, user_id],
     );
-    if (taken.length > 0) {
+    if (!player) {
+      await connection.rollback();
+      return res.status(403).json({ message: "Join the room before selecting a card." });
+    }
+
+    const [[existingCard]] = await connection.query(
+      `SELECT id, is_confirmed FROM bingo_player_cards
+       WHERE room_id = ? AND user_id = ? AND card_number = ?
+       FOR UPDATE`,
+      [room_id, user_id, cardNumber],
+    );
+    if (existingCard) {
+      if (Number(existingCard.is_confirmed) === 1) {
+        await connection.rollback();
+        return res.status(400).json({
+          message: "Confirmed cards can only be removed with the refund button.",
+        });
+      }
+
+      await connection.query("DELETE FROM bingo_player_cards WHERE id = ?", [
+        existingCard.id,
+      ]);
+      const [[nextCard]] = await connection.query(
+        `SELECT card_number, card FROM bingo_player_cards
+         WHERE room_id = ? AND user_id = ? ORDER BY id LIMIT 1`,
+        [room_id, user_id],
+      );
+      await connection.query(
+        "UPDATE bingo_players SET selected_number = ?, card = ? WHERE id = ?",
+        [nextCard?.card_number ?? null, nextCard?.card ?? null, player.id],
+      );
+      response = { selected: false, card_number: cardNumber };
+    } else {
+      const [[cardOwner]] = await connection.query(
+        "SELECT user_id FROM bingo_player_cards WHERE room_id = ? AND card_number = ? FOR UPDATE",
+        [room_id, cardNumber],
+      );
+      if (cardOwner) {
+        await connection.rollback();
+        return res.status(400).json({ message: "Card number already taken!" });
+      }
+
+      const [[{ card_count: cardCount }]] = await connection.query(
+        "SELECT COUNT(*) AS card_count FROM bingo_player_cards WHERE room_id = ? AND user_id = ?",
+        [room_id, user_id],
+      );
+      if (Number(cardCount) >= 4) {
+        await connection.rollback();
+        return res.status(400).json({ message: "You can select up to 4 cards per game." });
+      }
+
+      const [[fixedCardRow]] = await connection.query(
+        "SELECT card FROM fixed_cards WHERE id = ?",
+        [cardNumber],
+      );
+      if (!fixedCardRow) {
+        await connection.rollback();
+        return res.status(404).json({ message: "Card not found." });
+      }
+
+      const card = typeof fixedCardRow.card === "string"
+        ? JSON.parse(fixedCardRow.card)
+        : fixedCardRow.card;
+      const [insertResult] = await connection.query(
+        `INSERT INTO bingo_player_cards
+           (room_id, user_id, card_number, card)
+         VALUES (?, ?, ?, ?)`,
+        [room_id, user_id, cardNumber, JSON.stringify(card)],
+      );
+      const [[firstCard]] = await connection.query(
+        `SELECT card_number, card FROM bingo_player_cards
+         WHERE room_id = ? AND user_id = ? ORDER BY id LIMIT 1`,
+        [room_id, user_id],
+      );
+      await connection.query(
+        "UPDATE bingo_players SET selected_number = ?, card = ? WHERE id = ?",
+        [firstCard.card_number, firstCard.card, player.id],
+      );
+      response = {
+        selected: true,
+        card_number: cardNumber,
+        card_id: insertResult.insertId,
+        card,
+      };
+    }
+
+    await connection.commit();
+    res.json(response);
+    if (req.io) {
+      req.io.to(`room_${room_id}`).emit("player_selected_card");
+    }
+  } catch (error) {
+    if (connection) await connection.rollback();
+    console.error("selectCard error:", error);
+    if (error.code === "ER_DUP_ENTRY") {
       return res.status(400).json({ message: "Card number already taken!" });
     }
-
-    const [rows] = await db.query("SELECT card FROM fixed_cards WHERE id = ?", [
-      card_number,
-    ]);
-    if (rows.length === 0)
-      return res.status(404).json({ message: "Card not found" });
-
-    const fixedCard = JSON.parse(rows[0].card);
-    await db.query(
-      `UPDATE bingo_players
-       SET card = ?, marked = ?, selected_number = ?
-       WHERE room_id = ? AND user_id = ? AND (prize IS NULL OR prize = 0)`,
-      [JSON.stringify(fixedCard), "[]", card_number, room_id, user_id]
-    );
-
-    const [[updatedPlayer]] = await db.query(
-      "SELECT prize FROM bingo_players WHERE room_id = ? AND user_id = ?",
-      [room_id, user_id],
-    );
-    if (updatedPlayer && Number(updatedPlayer.prize) > 0) {
-      return res.status(400).json({ message: "Card is already confirmed." });
-    }
-
-    res.json({ card: fixedCard });
-  } catch (error) {
-    console.error("selectCard error:", error);
-    res.status(500).json({ message: "Server error", error: error.message });
+    res.status(500).json({ message: "Server error" });
+  } finally {
+    if (connection) connection.release();
   }
 };
 
@@ -494,6 +587,7 @@ exports.confirmCard = async (req, res) => {
   let connection;
   let prize;
   let newConfirmedCount;
+  let newConfirmedCardCount;
   try {
     connection = await db.getConnection();
     await connection.beginTransaction();
@@ -510,18 +604,10 @@ exports.confirmCard = async (req, res) => {
     if (!room) return await reject(404, "Room not found");
 
     const [[player]] = await connection.query(
-      "SELECT id, prize, selected_number FROM bingo_players WHERE room_id=? AND user_id=? ORDER BY id LIMIT 1 FOR UPDATE",
+      "SELECT id FROM bingo_players WHERE room_id=? AND user_id=? FOR UPDATE",
       [room_id, user_id],
     );
-    if (player && Number(player.prize) > 0) {
-      await connection.commit();
-      return res.json({
-        message: "Already confirmed",
-        prize: Number(player.prize),
-        alreadyConfirmed: true,
-        room_status: room.status,
-      });
-    }
+    if (!player) return await reject(403, "Join the room before confirming cards.");
 
     if (room.status !== "waiting" && room.status !== "countdown") {
       return await reject(
@@ -529,21 +615,40 @@ exports.confirmCard = async (req, res) => {
         "Cannot confirm now. Room is not open for joining.",
       );
     }
-    if (!player || player.selected_number === null) {
+    const [selectedCards] = await connection.query(
+      `SELECT id, card_number FROM bingo_player_cards
+       WHERE room_id = ? AND user_id = ? AND is_confirmed = 0
+       ORDER BY id FOR UPDATE`,
+      [room_id, user_id],
+    );
+    if (selectedCards.length === 0) {
+      const [[{ confirmed_count: confirmedCount }]] = await connection.query(
+        `SELECT COUNT(*) AS confirmed_count FROM bingo_player_cards
+         WHERE room_id = ? AND user_id = ? AND is_confirmed = 1`,
+        [room_id, user_id],
+      );
+      if (Number(confirmedCount) > 0) {
+        const [[currentPrize]] = await connection.query(
+          "SELECT MAX(prize) AS prize FROM bingo_player_cards WHERE room_id = ? AND is_confirmed = 1",
+          [room_id],
+        );
+        await connection.commit();
+        return res.json({
+          message: "Already confirmed",
+          prize: Number(currentPrize.prize) || 0,
+          alreadyConfirmed: true,
+          room_status: room.status,
+        });
+      }
       return await reject(400, "Select a card first.");
     }
 
-    const [taken] = await connection.query(
-      `SELECT id FROM bingo_players
-       WHERE room_id = ? AND selected_number = ? AND prize > 0 AND user_id <> ?
-       FOR UPDATE`,
-      [room_id, player.selected_number, user_id],
+    const [[{ card_count: activeCardCount }]] = await connection.query(
+      "SELECT COUNT(*) AS card_count FROM bingo_player_cards WHERE room_id = ? AND user_id = ?",
+      [room_id, user_id],
     );
-    if (taken.length > 0) {
-      return await reject(
-        400,
-        "Card number already confirmed by another player.",
-      );
+    if (Number(activeCardCount) > 4) {
+      return await reject(400, "You can select up to 4 cards per game.");
     }
 
     const [[user]] = await connection.query(
@@ -555,8 +660,9 @@ exports.confirmCard = async (req, res) => {
     const main_balance = Number(user.main_balance);
     const bonus_balance = Number(user.bonus_balance || 0);
     const entry_fee = Number(room.entry_fee);
-    const bonusDeduction = Math.min(bonus_balance, entry_fee);
-    const mainDeduction = entry_fee - bonusDeduction;
+    const confirmationTotal = Math.round(entry_fee * selectedCards.length * 100) / 100;
+    const bonusDeduction = Math.min(bonus_balance, confirmationTotal);
+    const mainDeduction = confirmationTotal - bonusDeduction;
     if (main_balance < mainDeduction) {
       return await reject(400, "Insufficient balance");
     }
@@ -569,25 +675,46 @@ exports.confirmCard = async (req, res) => {
       [bonusDeduction, mainDeduction, user_id],
     );
 
-    const [[{ count: playersCount }]] = await connection.query(
-      "SELECT COUNT(*) AS count FROM bingo_players WHERE room_id=? AND prize > 0",
+    await connection.query(
+      `UPDATE bingo_player_cards SET is_confirmed = 1
+       WHERE room_id = ? AND user_id = ? AND is_confirmed = 0`,
+      [room_id, user_id],
+    );
+
+    const [[{ count: confirmedCardCount }]] = await connection.query(
+      "SELECT COUNT(*) AS count FROM bingo_player_cards WHERE room_id=? AND is_confirmed = 1",
       [room_id],
     );
 
-    const totalPool = entry_fee * (Number(playersCount) + 1);
+    const totalPool = entry_fee * Number(confirmedCardCount);
     const platformFee = totalPool * 0.2;
     prize = totalPool - platformFee;
 
     await connection.query(
-      "UPDATE bingo_players SET prize=? WHERE id=?",
-      [prize, player.id],
+      "UPDATE bingo_player_cards SET prize = ? WHERE room_id = ? AND is_confirmed = 1",
+      [prize, room_id],
     );
 
     const [[{ count }]] = await connection.query(
-      "SELECT COUNT(*) AS count FROM bingo_players WHERE room_id=? AND prize > 0",
+      "SELECT COUNT(DISTINCT user_id) AS count FROM bingo_player_cards WHERE room_id=? AND is_confirmed = 1",
       [room_id],
     );
     newConfirmedCount = Number(count);
+    newConfirmedCardCount = Number(confirmedCardCount);
+    await connection.query(
+      `UPDATE bingo_players bp
+       LEFT JOIN (
+         SELECT room_id, user_id
+         FROM bingo_player_cards
+         WHERE room_id = ? AND is_confirmed = 1
+         GROUP BY room_id, user_id
+       ) confirmed_players
+         ON confirmed_players.room_id = bp.room_id
+        AND confirmed_players.user_id = bp.user_id
+       SET bp.prize = IF(confirmed_players.user_id IS NULL, 0, ?)
+       WHERE bp.room_id = ?`,
+      [room_id, prize, room_id],
+    );
 
     await connection.commit();
   } catch (error) {
@@ -606,12 +733,143 @@ exports.confirmCard = async (req, res) => {
   // 9. Emit updated confirmed player count
   if (req.io) {
     req.io.to(`room_${room_id}`).emit("confirmed_player_count", newConfirmedCount);
+    req.io.to(`room_${room_id}`).emit("confirmed_card_count", newConfirmedCardCount);
     req.io.to(`room_${room_id}`).emit("player_selected_card");
   }
 
-  res.json({ message: "Confirmed", prize });
+  res.json({
+    message: "Confirmed",
+    prize,
+    cardsConfirmed: true,
+    confirmedCardCount: newConfirmedCardCount,
+  });
 };
 
+exports.cancelCard = async (req, res) => {
+  const user_id = req.user.id;
+  const { room_id, card_number } = req.body;
+  const cardNumber = Number(card_number);
+  if (!Number.isInteger(cardNumber) || cardNumber < 1 || cardNumber > 100) {
+    return res.status(400).json({ message: "Choose a valid card number." });
+  }
+
+  let connection;
+  let balance;
+  let remainingPlayers;
+  let remainingCards;
+  let prize;
+  let refundAmount;
+  try {
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    const reject = async (status, message) => {
+      await connection.rollback();
+      return res.status(status).json({ message });
+    };
+
+    const [[room]] = await connection.query(
+      "SELECT status, entry_fee FROM bingo_rooms WHERE id = ? FOR UPDATE",
+      [room_id],
+    );
+    if (!room) return await reject(404, "Room not found.");
+    if (!["waiting", "countdown"].includes(room.status)) {
+      return await reject(400, "Cards can only be canceled before the game starts.");
+    }
+
+    const [[player]] = await connection.query(
+      "SELECT id FROM bingo_players WHERE room_id = ? AND user_id = ? FOR UPDATE",
+      [room_id, user_id],
+    );
+    if (!player) return await reject(404, "Player not found in this room.");
+
+    const [[card]] = await connection.query(
+      `SELECT id, is_confirmed FROM bingo_player_cards
+       WHERE room_id = ? AND user_id = ? AND card_number = ?
+       FOR UPDATE`,
+      [room_id, user_id, cardNumber],
+    );
+    if (!card) return await reject(404, "This card is no longer active.");
+    if (Number(card.is_confirmed) !== 1) {
+      return await reject(400, "Only confirmed cards can be canceled for a refund.");
+    }
+
+    const [[user]] = await connection.query(
+      "SELECT main_balance FROM users WHERE id = ? FOR UPDATE",
+      [user_id],
+    );
+    if (!user) return await reject(404, "User not found.");
+
+    await connection.query("DELETE FROM bingo_player_cards WHERE id = ?", [card.id]);
+    refundAmount = Number(room.entry_fee);
+    await connection.query(
+      "UPDATE users SET main_balance = main_balance + ? WHERE id = ?",
+      [refundAmount, user_id],
+    );
+
+    const [[remainingCard]] = await connection.query(
+      `SELECT card_number, card FROM bingo_player_cards
+       WHERE room_id = ? AND user_id = ? ORDER BY id LIMIT 1`,
+      [room_id, user_id],
+    );
+    await connection.query(
+      "UPDATE bingo_players SET selected_number = ?, card = ? WHERE id = ?",
+      [remainingCard?.card_number ?? null, remainingCard?.card ?? null, player.id],
+    );
+
+    const [[{ count: confirmedCardCount }]] = await connection.query(
+      "SELECT COUNT(*) AS count FROM bingo_player_cards WHERE room_id = ? AND is_confirmed = 1",
+      [room_id],
+    );
+    remainingCards = Number(confirmedCardCount);
+    const totalPool = Number(room.entry_fee) * remainingCards;
+    prize = totalPool - totalPool * 0.2;
+    await connection.query(
+      "UPDATE bingo_player_cards SET prize = ? WHERE room_id = ? AND is_confirmed = 1",
+      [prize, room_id],
+    );
+    await connection.query(
+      `UPDATE bingo_players bp
+       LEFT JOIN (
+         SELECT room_id, user_id
+         FROM bingo_player_cards
+         WHERE room_id = ? AND is_confirmed = 1
+         GROUP BY room_id, user_id
+       ) confirmed_players
+         ON confirmed_players.room_id = bp.room_id
+        AND confirmed_players.user_id = bp.user_id
+       SET bp.prize = IF(confirmed_players.user_id IS NULL, 0, ?)
+       WHERE bp.room_id = ?`,
+      [room_id, prize, room_id],
+    );
+
+    const [[{ count: playerCount }]] = await connection.query(
+      "SELECT COUNT(DISTINCT user_id) AS count FROM bingo_player_cards WHERE room_id = ? AND is_confirmed = 1",
+      [room_id],
+    );
+    remainingPlayers = Number(playerCount);
+    balance = Number(user.main_balance) + refundAmount;
+    await connection.commit();
+  } catch (error) {
+    if (connection) await connection.rollback();
+    console.error("cancelCard error:", error);
+    return res.status(500).json({ message: "Unable to cancel this card." });
+  } finally {
+    if (connection) connection.release();
+  }
+
+  if (req.io) {
+    req.io.to(`room_${room_id}`).emit(`room_${room_id}_prize_update`, prize);
+    req.io.to(`room_${room_id}`).emit("confirmed_player_count", remainingPlayers);
+    req.io.to(`room_${room_id}`).emit("confirmed_card_count", remainingCards);
+    req.io.to(`room_${room_id}`).emit("player_selected_card");
+  }
+  return res.json({
+    message: "Card canceled and entry fee refunded.",
+    refund: refundAmount,
+    balance,
+  });
+};
 
 //prize
 
@@ -623,7 +881,7 @@ exports.getPrize = async (req, res) => {
 
   try {
     const [rows] = await db.query(
-      "SELECT prize FROM bingo_players WHERE room_id = ? AND prize IS NOT NULL AND prize > 0 LIMIT 1",
+      "SELECT prize FROM bingo_player_cards WHERE room_id = ? AND is_confirmed = 1 ORDER BY id LIMIT 1",
       [roomId]
     );
 
@@ -648,11 +906,11 @@ exports.getTakenNumbers = async (req, res) => {
 
   try {
     const [rows] = await db.query(
-      "SELECT selected_number FROM bingo_players WHERE room_id = ? AND selected_number IS NOT NULL AND prize > 0",
+      "SELECT card_number FROM bingo_player_cards WHERE room_id = ?",
       [room_id]
     );
 
-    const taken = rows.map((r) => r.selected_number);
+    const taken = rows.map((r) => r.card_number);
 
     res.json({ taken });
   } catch (error) {
@@ -689,11 +947,43 @@ exports.getRoomState = async (req, res) => {
     [room_id]
   );
 
-  const [players] = await db.query(
-    "SELECT user_id, card, selected_number, is_winner, prize FROM bingo_players WHERE room_id=?",
+  const [rows] = await db.query(
+    `SELECT bp.user_id, bp.card AS legacy_card,
+            bp.selected_number AS legacy_selected_number, bp.prize AS player_prize,
+            bpc.id AS card_id, bpc.card, bpc.card_number AS selected_number,
+            bpc.is_confirmed, bpc.is_winner, bpc.prize
+     FROM bingo_players bp
+     LEFT JOIN bingo_player_cards bpc
+       ON bpc.room_id = bp.room_id AND bpc.user_id = bp.user_id
+     WHERE bp.room_id = ?
+     ORDER BY bp.id, bpc.id`,
     [room_id]
   );
 
+  const playersByUser = new Map();
+  for (const row of rows) {
+    const userKey = String(row.user_id);
+    if (!playersByUser.has(userKey)) {
+      playersByUser.set(userKey, {
+        user_id: row.user_id,
+        card: row.legacy_card,
+        selected_number: row.legacy_selected_number,
+        prize: row.player_prize,
+        cards: [],
+      });
+    }
+    if (row.card_id !== null) {
+      playersByUser.get(userKey).cards.push({
+        id: row.card_id,
+        card: row.card,
+        selected_number: row.selected_number,
+        is_confirmed: row.is_confirmed,
+        is_winner: row.is_winner,
+        prize: row.prize,
+      });
+    }
+  }
+  const players = Array.from(playersByUser.values());
   const currentPlayer =
     players.find(
       (player) => String(player.user_id) === String(req.user.id),
@@ -704,6 +994,9 @@ exports.getRoomState = async (req, res) => {
     room,
     players,
     current_player: currentPlayer,
+    cards: players.flatMap((player) =>
+      player.cards.map((card) => ({ ...card, user_id: player.user_id })),
+    ),
     game_state: gameState,
   });
 };
@@ -718,21 +1011,21 @@ exports.getRoomHistory = async (req, res) => {
          r.entry_fee,
          r.started_at,
          r.ended_at,
-         COALESCE(payout.total_pool, player_totals.player_count * r.entry_fee, 0) AS total,
-         COALESCE(payout.platform_fee, player_totals.player_count * r.entry_fee * 0.2, 0) AS fee,
+         COALESCE(payout.total_pool, player_totals.card_count * r.entry_fee, 0) AS total,
+         COALESCE(payout.platform_fee, player_totals.card_count * r.entry_fee * 0.2, 0) AS fee,
          COALESCE(payout.prize_amount, player_totals.current_prize, 0) AS prize,
-         bp.id AS player_id,
+         bpc.id AS player_id,
          u.username AS player_name,
-         bp.selected_number AS card_number,
-         bp.prize > 0 AS confirmed,
-         bp.is_winner
+         bpc.card_number,
+         bpc.is_confirmed AS confirmed,
+         bpc.is_winner
        FROM bingo_rooms r
-       LEFT JOIN bingo_players bp ON bp.room_id = r.id
-       LEFT JOIN users u ON u.id = bp.user_id
+       LEFT JOIN bingo_player_cards bpc ON bpc.room_id = r.id
+       LEFT JOIN users u ON u.id = bpc.user_id
        LEFT JOIN (
-         SELECT room_id, COUNT(*) AS player_count, MAX(prize) AS current_prize
-         FROM bingo_players
-         WHERE prize > 0
+         SELECT room_id, COUNT(*) AS card_count, MAX(prize) AS current_prize
+         FROM bingo_player_cards
+         WHERE is_confirmed = 1
          GROUP BY room_id
        ) player_totals ON player_totals.room_id = r.id
        LEFT JOIN (
@@ -745,7 +1038,7 @@ exports.getRoomHistory = async (req, res) => {
          GROUP BY room_id
        ) payout ON payout.room_id = r.id
        WHERE r.status = 'finished'
-       ORDER BY r.ended_at DESC, r.id DESC, bp.id ASC`,
+       ORDER BY r.ended_at DESC, r.id DESC, bpc.id ASC`,
     );
 
     const rooms = new Map();
@@ -789,8 +1082,8 @@ exports.getMyActiveGame = async (req, res) => {
     const [[room]] = await db.query(
       `SELECT r.id
        FROM bingo_rooms r
-       JOIN bingo_players bp ON bp.room_id = r.id
-       WHERE bp.user_id = ? AND bp.prize > 0 AND r.status = 'started'
+       JOIN bingo_player_cards bpc ON bpc.room_id = r.id
+       WHERE bpc.user_id = ? AND bpc.is_confirmed = 1 AND r.status = 'started'
        ORDER BY r.id DESC
        LIMIT 1`,
       [req.user.id]
@@ -811,15 +1104,16 @@ exports.getMyHistory = async (req, res) => {
          r.room_name,
          r.entry_fee,
          r.ended_at,
-         bp.is_winner,
+         MAX(bpc.is_winner) AS is_winner,
          COALESCE(payout.prize_amount, 0) AS winnings
-       FROM bingo_players bp
-       JOIN bingo_rooms r ON r.id = bp.room_id
+       FROM bingo_player_cards bpc
+       JOIN bingo_rooms r ON r.id = bpc.room_id
        LEFT JOIN bingo_payouts payout
-         ON payout.room_id = r.id AND payout.winner_user_id = bp.user_id
-       WHERE bp.user_id = ?
-         AND bp.prize > 0
+          ON payout.room_id = r.id AND payout.winner_user_id = bpc.user_id
+       WHERE bpc.user_id = ?
+          AND bpc.is_confirmed = 1
          AND r.status = 'finished'
+       GROUP BY r.id, r.room_name, r.entry_fee, r.ended_at, payout.prize_amount
        ORDER BY r.ended_at DESC, r.id DESC`,
       [req.user.id],
     );
@@ -839,14 +1133,25 @@ exports.claimBingo = async (req, res) => {
   const { room_id } = req.body;
 
   const [[player]] = await db.query(
-    "SELECT id, card, marked FROM bingo_players WHERE room_id=? AND user_id=?",
+    "SELECT id FROM bingo_players WHERE room_id = ? AND user_id = ?",
     [room_id, user_id]
   );
 
   if (!player) return res.status(404).json({ message: "Player not found" });
 
-  const card = JSON.parse(player.card);
-  const isWinner = require("../utils/checkWinner").checkBingoWinner(card);
+  const [cards] = await db.query(
+    `SELECT card FROM bingo_player_cards
+     WHERE room_id = ? AND user_id = ? AND is_confirmed = 1`,
+    [room_id, user_id],
+  );
+  if (cards.length === 0) {
+    return res.status(400).json({ message: "No confirmed cards found." });
+  }
+
+  const isWinner = cards.some(({ card }) => {
+    const parsedCard = typeof card === "string" ? JSON.parse(card) : card;
+    return require("../utils/checkWinner").checkBingoWinner(parsedCard);
+  });
 
   await db.query(
     `INSERT INTO bingo_claims (room_id, player_id, user_id, is_validated, validation_msg)

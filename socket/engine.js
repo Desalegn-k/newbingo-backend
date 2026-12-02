@@ -44,25 +44,31 @@ exports.startGameEngine = async (io, room_id) => {
     io.to(`room_${room_id}`).emit("number_drawn", number);
 
     // ✅ Only fetch confirmed players (prize > 0)
-    const [players] = await db.query(
-      "SELECT id, user_id, card, selected_number FROM bingo_players WHERE room_id=? AND prize > 0",
+    const [cards] = await db.query(
+      `SELECT id, user_id, card, card_number
+       FROM bingo_player_cards
+       WHERE room_id = ? AND is_confirmed = 1`,
       [room_id],
     );
 
-    for (let p of players) {
-      if (!p.card) continue;
+    for (const bingoCard of cards) {
+      if (!bingoCard.card) continue;
 
-      let card = JSON.parse(p.card);
+      let card = typeof bingoCard.card === "string"
+        ? JSON.parse(bingoCard.card)
+        : bingoCard.card;
       card = markNumberOnCard(card, number);
 
-      await db.query("UPDATE bingo_players SET card=? WHERE id=?", [
+      await db.query("UPDATE bingo_player_cards SET card=? WHERE id=?", [
         JSON.stringify(card),
-        p.id,
+        bingoCard.id,
       ]);
 
       // Emit updated card to client
       io.to(`room_${room_id}`).emit("card_updated", {
-        user_id: p.user_id,
+        user_id: bingoCard.user_id,
+        card_id: bingoCard.id,
+        card_number: bingoCard.card_number,
         card,
       });
 
@@ -76,15 +82,15 @@ exports.startGameEngine = async (io, room_id) => {
           );
           const entryFee = Number(roomInfo.entry_fee);
 
-          // 2) Count confirmed players only for prize pool
+          // 2) Count confirmed cards for the entry-fee pool
           const [[countRow]] = await db.query(
-            "SELECT COUNT(*) AS cnt FROM bingo_players WHERE room_id = ? AND prize > 0",
+            "SELECT COUNT(*) AS cnt FROM bingo_player_cards WHERE room_id = ? AND is_confirmed = 1",
             [room_id],
           );
-          const playersCount = Number(countRow.cnt);
+          const confirmedCardCount = Number(countRow.cnt);
 
           // 3) Calculate pool and prize
-          const totalPool = entryFee * playersCount;
+          const totalPool = entryFee * confirmedCardCount;
           const platformFee = totalPool * 0.2;
           const prize = totalPool - platformFee;
 
@@ -95,14 +101,18 @@ exports.startGameEngine = async (io, room_id) => {
 
             // mark winner
             await conn.query(
-              "UPDATE bingo_players SET is_winner=1 WHERE id=?",
-              [p.id],
+              "UPDATE bingo_player_cards SET is_winner=1 WHERE id=?",
+              [bingoCard.id],
+            );
+            await conn.query(
+              "UPDATE bingo_players SET is_winner=1 WHERE room_id=? AND user_id=?",
+              [room_id, bingoCard.user_id],
             );
 
             // update balance of winner
             await conn.query(
               "UPDATE users SET main_balance = main_balance + ? WHERE id = ?",
-              [prize, p.user_id],
+              [prize, bingoCard.user_id],
             );
 
             // insert payout logs
@@ -121,20 +131,20 @@ exports.startGameEngine = async (io, room_id) => {
 
           // 5) Get winner info (username, selected_number) and include the card
           const [[winnerInfo]] = await db.query(
-            `SELECT u.username, bp.selected_number
-             FROM bingo_players bp
-             JOIN users u ON bp.user_id = u.id
-             WHERE bp.id = ?`,
-            [p.id],
+            `SELECT u.username, bpc.card_number
+             FROM bingo_player_cards bpc
+             JOIN users u ON bpc.user_id = u.id
+             WHERE bpc.id = ?`,
+            [bingoCard.id],
           );
 
           io.to(`room_${room_id}`).emit("winner_declared", {
-            user_id: p.user_id,
+            user_id: bingoCard.user_id,
             username: winnerInfo.username,
             prize: prize,
             total_pool: totalPool,
             platform_fee: platformFee,
-            user_selected_number: winnerInfo.selected_number,
+            user_selected_number: winnerInfo.card_number,
             card: card, // <-- include winner's card
           });
 

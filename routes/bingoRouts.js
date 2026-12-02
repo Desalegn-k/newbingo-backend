@@ -36,6 +36,7 @@ router.post("/select-card", verifyToken, bingo.selectCard);
 // Confirm card + deduct balance + start countdown
 router.post("/confirm-card", verifyToken, bingo.confirmCard);
 // router.post("/confirm-card", bingo.confirmCard);
+router.post("/cancel-card", verifyToken, bingo.cancelCard);
 router.get("/taken/:room_id", bingo.getTakenNumbers);
 router.get("/prize/:roomId", bingo.getPrize);
 

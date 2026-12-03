@@ -118,7 +118,7 @@ exports.startGameEngine = async (io, room_id) => {
             // insert payout logs
             await conn.query(
               "INSERT INTO bingo_payouts (room_id, winner_user_id, total_pool, platform_fee, prize_amount) VALUES (?,?,?,?,?)",
-              [room_id, p.user_id, totalPool, platformFee, prize],
+              [room_id, bingoCard.user_id, totalPool, platformFee, prize],
             );
 
             await conn.commit();

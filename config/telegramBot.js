@@ -193,11 +193,11 @@ async function startWalletFlow(ctx, flow) {
   walletFlows.set(getTelegramUserKey(ctx), state);
 
   if (flow === "deposit") {
-    await ctx.reply("ማስገባት የፈልጉትን የገንዘብ መጠን ያስገቡ:", {
+    await ctx.reply("✅ማስገባት የፈልጉትን የገንዘብ መጠን ያስገቡ:", {
       reply_markup: getWalletCancelKeyboard(),
     });
   } else {
-    await ctx.reply("ገንዘብ የማዉጫ መንገድ ይምረጡ:", {
+    await ctx.reply("✅ገንዘብ የማዉጫ መንገድ ይምረጡ:", {
       reply_markup: getWithdrawMethodKeyboard(),
     });
   }
@@ -213,14 +213,14 @@ async function handleWalletMessage(ctx) {
     if (state.step === "deposit_amount") {
       const amount = Number(value);
       if (!Number.isFinite(amount) || amount <= 0) {
-        await ctx.reply("ትክክለኛ ከ 0 የበለጠ የብር መጥን ያስገቡ.", {
+        await ctx.reply("❌ትክክለኛ ከ 0 የበለጠ የብር መጥን ያስገቡ.", {
           reply_markup: getWalletCancelKeyboard(),
         });
         return;
       }
       state.amount = amount;
       state.step = "deposit_method";
-      await ctx.reply("የማስገቢያ መንገድ ይምረጡ:", {
+      await ctx.reply("✅የማስገቢያ መንገድ ይምረጡ:", {
         reply_markup: getDepositMethodKeyboard(),
       });
       return;
@@ -229,7 +229,7 @@ async function handleWalletMessage(ctx) {
     if (state.step === "deposit_reference") {
       if (!value) {
         await ctx.reply(
-          "እባክዎ የክፍያ ደረሰኙን ሊንክ ወይም የግብይት መለያ ቁጥሩን / የገባልዎትን ሙሉ ሚሴጅ ይላኩ።.",
+          "❌እባክዎ የክፍያ ደረሰኙን ሊንክ ወይም የግብይት መለያ ቁጥሩን / የገባልዎትን ሙሉ ሚሴጅ ይላኩ።.",
           {
             reply_markup: getWalletCancelKeyboard(),
           },
@@ -250,7 +250,7 @@ async function handleWalletMessage(ctx) {
     }
 
     if (state.step === "withdraw_method") {
-      await ctx.reply("እባክዎ ገንዘብ የማዉጫ መንገድ ይምረጡ:", {
+      await ctx.reply("✅ገንዘብ የማዉጫ መንገድ ይምረጡ:", {
         reply_markup: getWithdrawMethodKeyboard(),
       });
       return;
@@ -258,14 +258,14 @@ async function handleWalletMessage(ctx) {
 
     if (state.step === "telebirr_phone") {
       if (!/^09\d{8}$/.test(value)) {
-        await ctx.reply("ትክክለኛ የTELEBirr ስልክ ቁጥር ይላኩ (በ09 የሚጀምር).", {
+        await ctx.reply("❌ትክክለኛ የTELEBirr ስልክ ቁጥር ይላኩ (በ09 የሚጀምር).", {
           reply_markup: getWalletCancelKeyboard(),
         });
         return;
       }
       state.recipientPhone = value;
       state.step = "withdraw_amount";
-      await ctx.reply("እባክዎ ማዉጣት የሚፈልጉትን የብር መጠን ያስገቡ (minimum 100 ETB):", {
+      await ctx.reply("✅እባክዎ ማዉጣት የሚፈልጉትን የብር መጠን ያስገቡ (minimum 100 ETB):", {
         reply_markup: getWalletCancelKeyboard(),
       });
       return;
@@ -273,14 +273,14 @@ async function handleWalletMessage(ctx) {
 
     if (state.step === "cbe_account") {
       if (!/^\d+$/.test(value)) {
-        await ctx.reply("ቁጥሮችን ብቻ የያዘ አካዉንት ቁጥር ይላኩ.", {
+        await ctx.reply("❌ቁጥሮችን ብቻ የያዘ አካዉንት ቁጥር ይላኩ.", {
           reply_markup: getWalletCancelKeyboard(),
         });
         return;
       }
       state.recipientAccountNumber = value;
       state.step = "cbe_account_holder";
-      await ctx.reply("የአካዉንት ባለቤቱን ስም ይላኩ:", {
+      await ctx.reply("✅የአካዉንት ባለቤቱን ስም ይላኩ:", {
         reply_markup: getWalletCancelKeyboard(),
       });
       return;
@@ -295,7 +295,7 @@ async function handleWalletMessage(ctx) {
       }
       state.recipientAccountHolder = value;
       state.step = "withdraw_amount";
-      await ctx.reply("እባክዎ ማዉጣት የሚፈልጉትን የብር መጠን ያስገቡ (minimum 100 ETB):", {
+      await ctx.reply("✅እባክዎ ማዉጣት የሚፈልጉትን የብር መጠን ያስገቡ (minimum 100 ETB):", {
         reply_markup: getWalletCancelKeyboard(),
       });
       return;
@@ -304,7 +304,7 @@ async function handleWalletMessage(ctx) {
     if (state.step === "withdraw_amount") {
       const amount = Number(value);
       if (!Number.isFinite(amount) || amount < 100) {
-        await ctx.reply("ከ100 ብር ያነሰ ማውጣት አይችሉም. እባክዎ ትክክለኛውን ያስገቡ:", {
+        await ctx.reply("❌ከ100 ብር ያነሰ ማውጣት አይችሉም. እባክዎ ትክክለኛውን ያስገቡ:", {
           reply_markup: getWalletCancelKeyboard(),
         });
         return;
@@ -320,7 +320,7 @@ async function handleWalletMessage(ctx) {
       });
       walletFlows.delete(key);
       await ctx.reply(
-        "✅ የገንዘብ ማውጣት ጥያቄዎ በተሳካ ሁኔታ ተልኳል።. በደቂቆች ዉስጥ የጠየቁት ገንዘብ ይላክልዎታል 👉 /start bot.",
+        "✅የገንዘብ ማውጣት ጥያቄዎ በተሳካ ሁኔታ ተልኳል።. በደቂቆች ዉስጥ የጠየቁት ገንዘብ ይላክልዎታል 👉 /start bot.",
       );
     }
   } catch (error) {
@@ -328,7 +328,7 @@ async function handleWalletMessage(ctx) {
     await ctx.reply(
       error.status && error.status < 500
         ? error.message
-        : "ጥያቄዎን አሁን ላይ ማስተናገድ አልተቻልም. እባክዎ እንደገና ይሞክሩ.",
+        : "❌ጥያቄዎን አሁን ላይ ማስተናገድ አልተቻልም. እባክዎ እንደገና ይሞክሩ /menu.",
       { reply_markup: getWalletCancelKeyboard() },
     );
   }
@@ -436,11 +436,20 @@ function startTelegramBot() {
     state.step = "deposit_reference";
     const paymentDetails =
       state.method === "telebirr"
-        ? "ወደዚህ TELEBirr አካዉንት ይላኩ\nAccount Name:Desalegn\nAccount Number: 0924644564\nCopy: 0924644564\n\nክፍያዎን ለማረጋገጥ እባክዎ ከታች ካሉት አማራጮች አንዱን ይላኩ, paste the receipt link OR the transaction/reference text you received from TELEBirr.\n\nYou can paste any of these:\n1) የTELEBirr ደረሰኝ link, ምሳሌ: https://transactioninfo.ethiotelecom.et/receipt/CKM8P4YJNQ\n2) የTELEBirr transaction ID(መለያ ቁጥር) ብቻ,ምሳሌ: CKM8P4YJNQ\n3) ሲከፍሉ የገባልዎትን ሁሉንም ሚሴጅ (copy/paste) አድርገው ይላኩ."
-        : "CBE account\nAccount Name: Desalegn Kerie\nAccount Number: 1000370116327\nCopy: 1000370116327\n\nክፍያዎን ለማረጋገጥ እባክዎ ከታች ካሉት አማራጮች አንዱን ይላኩ.\n\n\n1) የCBE ደረሰኝ  link, ምሳሌ: https://apps.cbe.com.et:100/?id=FT25391XM4KP07823491\n2) የCBE reference(መለያ)  ብቻ፣ ምሳሌ: FT25391XM4KP\n3) ሲከፍሉ የገባልዎትን ሁሉንም ሚሴጅ (copy/paste) አድርገው ይላኩ.";
+        ? "ወደዚህ TELEBirr አካዉንት ይላኩ\nAccount Name:Desalegn\nAccount Number: 0924644564\n\nክፍያዎን ለማረጋገጥ እባክዎ ከታች ካሉት አማራጮች አንዱን ይላኩ, (paste the receipt link OR the transaction/reference text you received from TELEBirr).\n\n\n1) የTELEBirr ደረሰኝ link, ምሳሌ: https://transactioninfo.ethiotelecom.et/receipt/CKM8P4YJNQ\n2) የTELEBirr transaction ID(መለያ ቁጥር) ብቻ,ምሳሌ: CKM8P4YJNQ\n3) ሲከፍሉ የገባልዎትን ሁሉንም ሚሴጅ (copy/paste) አድርገው ይላኩ."
+        : "CBE account\nAccount Name: Desalegn Kerie\nAccount Number: 1000370116327\n\nክፍያዎን ለማረጋገጥ እባክዎ ከታች ካሉት አማራጮች አንዱን ይላኩ.\n\n\n1) የCBE ደረሰኝ  link, ምሳሌ: https://apps.cbe.com.et:100/?id=FT25391XM4KP07823491\n2) የCBE reference(መለያ)  ብቻ፣ ምሳሌ: FT25391XM4KP\n3) ሲከፍሉ የገባልዎትን ሁሉንም ሚሴጅ (copy/paste) አድርገው ይላኩ.";
+    const copyKeyboard = new InlineKeyboard()
+      .copyText(
+        state.method === "telebirr"
+          ? "📋 Copy TELEBirr Number"
+          : "📋 Copy CBE Account Number",
+        state.method === "telebirr" ? "0924644564" : "1000370116327",
+      )
+      .row()
+      .text("Cancel", "wallet:cancel");
     await ctx.reply(
       `${paymentDetails}\n\nተቀማጭ ገንዘቡን ለማስገባት እባክዎ ከላይ ከተቀመጡት አማራጮች አንዱን ይላኩ.`,
-      { reply_markup: getWalletCancelKeyboard() },
+      { reply_markup: copyKeyboard },
     );
   });
 

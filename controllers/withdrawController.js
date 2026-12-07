@@ -2,18 +2,42 @@
 const db = require("../config/db");
 const bcrypt = require("bcryptjs");
 
-
-
-exports.directWithdraw = async (req, res) => {
-  const { amount, method } = req.body;
+async function createDirectWithdrawRequest({
+  userId,
+  amount,
+  method,
+  recipientPhone,
+  recipientAccountNumber,
+  recipientAccountHolder,
+}) {
   const withdrawAmount = Number(amount);
-  if (!amount || !method)
-    return res.status(400).json({ msg: "All fields required" });
   if (!Number.isFinite(withdrawAmount) || withdrawAmount < 100) {
-    return res.status(400).json({ msg: "Minimum withdraw is 100 ETB" });
+    const error = new Error("Minimum withdraw is 100 ETB");
+    error.status = 400;
+    throw error;
   }
   if (!["telebirr", "cbebirr"].includes(method)) {
-    return res.status(400).json({ msg: "Invalid withdrawal method" });
+    const error = new Error("Invalid withdrawal method");
+    error.status = 400;
+    throw error;
+  }
+  if (recipientPhone && !/^09\d{8}$/.test(recipientPhone)) {
+    const error = new Error("Enter a valid mobile number starting with 09");
+    error.status = 400;
+    throw error;
+  }
+  if (
+    recipientAccountNumber &&
+    !/^\d+$/.test(String(recipientAccountNumber).trim())
+  ) {
+    const error = new Error("Account number must be a number");
+    error.status = 400;
+    throw error;
+  }
+  if (recipientAccountHolder && !recipientAccountHolder.trim()) {
+    const error = new Error("Account holder name is required");
+    error.status = 400;
+    throw error;
   }
 
   let connection;
@@ -22,40 +46,78 @@ exports.directWithdraw = async (req, res) => {
     await connection.beginTransaction();
     const [[user]] = await connection.query(
       "SELECT phone, main_balance FROM users WHERE id = ? FOR UPDATE",
-      [req.user.id],
+      [userId],
     );
     if (!user) {
-      await connection.rollback();
-      return res.status(404).json({ msg: "User not found" });
+      const error = new Error("User not found");
+      error.status = 404;
+      throw error;
     }
     if (Number(user.main_balance) < withdrawAmount) {
-      await connection.rollback();
-      return res.status(400).json({ msg: "Insufficient Balance" });
+      const error = new Error("Insufficient Balance");
+      error.status = 400;
+      throw error;
     }
 
     await connection.query(
       "UPDATE users SET main_balance = main_balance - ? WHERE id = ?",
-      [withdrawAmount, req.user.id],
+      [withdrawAmount, userId],
     );
     await connection.query(
       `
       INSERT INTO direct_withdraws 
-      ( phone ,amount, method)
-      VALUES (  ?, ?, ?)
+      (phone, amount, method, recipient_phone, recipient_account_number, recipient_account_holder)
+      VALUES (?, ?, ?, ?, ?, ?)
       `,
-      [user.phone, withdrawAmount, method],
+      [
+        user.phone,
+        withdrawAmount,
+        method,
+        recipientPhone || user.phone,
+        recipientAccountNumber || null,
+        recipientAccountHolder || null,
+      ],
     );
     await connection.commit();
 
+    return { phone: user.phone, amount: withdrawAmount, method };
+  } catch (err) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error("Direct withdrawal rollback failed:", rollbackError);
+      }
+    }
+    if (err.status) throw err;
+    console.error("Direct withdrawal failed:", err);
+    const error = new Error("Server error");
+    error.status = 500;
+    throw error;
+  } finally {
+    if (connection) connection.release();
+  }
+}
+
+exports.createDirectWithdrawRequest = createDirectWithdrawRequest;
+
+exports.directWithdraw = async (req, res) => {
+  const { amount, method, recipientPhone } = req.body;
+  if (!amount || !method)
+    return res.status(400).json({ msg: "All fields required" });
+
+  try {
+    await createDirectWithdrawRequest({
+      userId: req.user.id,
+      amount,
+      method,
+      recipientPhone,
+    });
     return res.json({
       msg: "Direct withdrawal successful. The balance will be added to your account in a few minutes.",
     });
   } catch (err) {
-    if (connection) await connection.rollback();
-    console.error("Direct withdrawal failed:", err);
-    return res.status(500).json({ msg: "Server error" });
-  } finally {
-    if (connection) connection.release();
+    return res.status(err.status || 500).json({ msg: err.message });
   }
 };
 // write admin controllers to get withdraw requests
@@ -236,14 +298,17 @@ exports.updateDirectWithdrawStatus = async (req, res) => {
     return res.status(400).json({ message: "Invalid status" });
   }
 
+  let connection;
   try {
-    // 1️⃣ Get the withdraw record first
-    const [withdrawRows] = await db.query(
-      "SELECT * FROM direct_withdraws WHERE id = ? AND status = 'pending'",
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    const [withdrawRows] = await connection.query(
+      "SELECT * FROM direct_withdraws WHERE id = ? AND status = 'pending' FOR UPDATE",
       [id],
     );
 
     if (withdrawRows.length === 0) {
+      await connection.rollback();
       return res
         .status(404)
         .json({ message: "Withdraw not found or already processed" });
@@ -251,23 +316,31 @@ exports.updateDirectWithdrawStatus = async (req, res) => {
 
     const withdraw = withdrawRows[0];
 
-    // 2️⃣ If rejected, refund amount back to user's main_balance
     if (status === "rejected") {
-      await db.query(
+      await connection.query(
         "UPDATE users SET main_balance = main_balance + ? WHERE phone = ?",
-        [withdraw.withdrawAmount, withdraw.user_phone],
+        [withdraw.amount, withdraw.phone],
       );
     }
 
-    // 3️⃣ Update withdraw status
-    await db.query(
-      "UPDATE direct_withdraws SET status = ? WHERE id = ?",
+    await connection.query(
+      "UPDATE direct_withdraws SET status = ? WHERE id = ? AND status = 'pending'",
       [status, id],
     );
+    await connection.commit();
 
     res.json({ message: `Withdraw ${status} successfully` });
   } catch (err) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error("Direct withdrawal status rollback failed:", rollbackError);
+      }
+    }
     console.error(err);
     res.status(500).json({ message: "Server error" });
+  } finally {
+    if (connection) connection.release();
   }
 };

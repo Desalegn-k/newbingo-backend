@@ -1,39 +1,86 @@
-# Telegram Mini App setup
+# Bright Bingo setup
 
-The grammY bot lives in `config/telegramBot.js`, the Web App HMAC verifier in
-`utils/telegramAuth.js`, and the account/socket authentication middleware in
-`middleware/` and `socket/`. The React SDK provider and deep-link routes live in
-`bingo-frontend/src/context/TelegramContext.jsx` and `bingo-frontend/src/App.js`.
+This repository contains the Express/MySQL API and grammY Telegram bot in
+`bingo-backend`, and the React app in `bingo-frontend`.
 
-## Local test
+## Requirements
 
-1. Copy `bingo-backend/.env.example` to `bingo-backend/.env` and set the
-   database URL, bot token, and frontend origin.
-2. Apply migrations `004_add_telegram_mini_app_columns.sql`,
-   `005_remove_telegram_registration_tokens.sql`, and
-   `006_add_multiple_bingo_cards.sql` to the database. Migration 006 creates
-   per-card storage and copies existing selected cards from `bingo_players`.
-3. Copy `bingo-frontend/.env.example` to `bingo-frontend/.env`. Use the local
-   backend URLs shown there and run `npm start` in each project directory.
-4. To launch from Telegram, expose the React development server over HTTPS,
-   set `FRONTEND_URL` to that HTTPS origin, and configure the bot's Web App
-   domain with BotFather. Start the bot, send `/start`, share your own phone,
-   then try `/menu`, the main-menu restart button, the English/Amharic language
-   selector, the support button, and each Mini App route.
-5. Backend auth tests run with `npm test` from `bingo-backend`; frontend
-   production compilation runs with `npm run build` from `bingo-frontend`.
+- Node.js and npm
+- A MySQL database with the application's existing tables
+- A Telegram bot token from BotFather to run the Telegram bot
+
+## Configure and run locally
+
+1. In `bingo-backend`, copy `.env.example` to `.env`. Set `DATABASE_URL`,
+   `JWT_SECRET`, `TELEGRAM_BOT_TOKEN`, and `FRONTEND_URL`. `FRONTEND_URL` must
+   be the public HTTPS frontend origin when using Telegram Web Apps.
+2. In `bingo-frontend`, copy `.env.example` to `.env`. The sample API and
+   socket URLs use `http://localhost:5000`.
+3. Apply the database migrations needed by your installation. Telegram account
+   linking uses migrations 004 and 005; migration 006 adds multiple bingo-card
+   storage. Apply `007_add_withdrawal_recipient_details.sql` before using the
+   Telegram withdrawal flow so recipient phone/account information can be saved
+   with the admin-review request. Run each migration once against the same
+   database configured by `DATABASE_URL`.
+4. Install dependencies and start the backend in one terminal:
+
+   ```powershell
+   cd bingo-backend
+   npm install
+   npm start
+   ```
+
+5. Start the frontend in another terminal:
+
+   ```powershell
+   cd bingo-frontend
+   npm install
+   npm start
+   ```
+
+6. To test Telegram, expose the frontend over HTTPS, set its origin as
+   `FRONTEND_URL`, and configure that exact domain with BotFather. Send `/start`
+   to the bot and share your own phone number to link your account.
+
+## Telegram wallet flows
+
+- **Deposit:** choose Deposit, send an amount, select TELEBirr or CBE, then
+  paste the receipt link, transaction/reference, or full payment message.
+  Requests appear in the admin deposit transaction list as pending; confirming
+  one credits the user's main balance.
+- **Withdraw:** choose Withdraw and a method. TELEBirr asks for a receiving
+  mobile number; CBE asks for the account number and holder name. The bot checks
+  the 100 ETB minimum and available main balance, deducts the amount, and adds a
+  pending request to the direct-withdraw admin list. Rejected requests refund
+  the user's balance.
+- `/cancel` abandons an in-progress wallet flow. Wallet requests are kept in
+  bot memory until submitted/cancelled, so an unfinished flow restarts from the
+  beginning if the backend process restarts.
+
+## Checks
+
+Run backend tests:
+
+```powershell
+cd bingo-backend
+npm test
+```
+
+Build the frontend:
+
+```powershell
+cd bingo-frontend
+npm run build
+```
 
 ## Production
 
-Set `TELEGRAM_BOT_TOKEN`, `FRONTEND_URL`, `DATABASE_URL`, and a strong
-`JWT_SECRET` in the backend deployment environment. Changing `JWT_SECRET`
-invalidates existing browser sessions, which can log in again. Deploy the HTTPS React
-origin, run the documented migrations once, and configure that exact origin as the
-bot's Web App domain. Set `REACT_APP_API_URL` and `REACT_APP_SOCKET_URL` before
-building the frontend. `REACT_APP_SOCKET_URL` must be the backend origin
-(for example, `https://backend.example.com`), without `/socket` or
-`/socket.io`. The `public/_redirects` rule serves `index.html` for
-deep links such as `/play`, `/deposit`, `/withdraw`, and `/profile`.
+Set `DATABASE_URL`, `JWT_SECRET`, `TELEGRAM_BOT_TOKEN`, and `FRONTEND_URL` in
+the backend deployment environment. Deploy the frontend on HTTPS and set
+`REACT_APP_API_URL` and `REACT_APP_SOCKET_URL` before building it. The socket
+URL is the backend origin without `/socket` or `/socket.io`. Run the necessary
+database migrations once during deployment and configure the frontend domain
+with BotFather. Changing `JWT_SECRET` invalidates existing browser sessions.
 
 Telegram-linked accounts are found by verified Telegram ID and phone. Existing
 web accounts sharing that verified phone are linked without replacing their

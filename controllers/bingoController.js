@@ -508,7 +508,9 @@ exports.selectCard = async (req, res) => {
       response = { selected: false, card_number: cardNumber };
     } else {
       const [[cardOwner]] = await connection.query(
-        "SELECT user_id FROM bingo_player_cards WHERE room_id = ? AND card_number = ? FOR UPDATE",
+        `SELECT user_id FROM bingo_player_cards
+         WHERE room_id = ? AND card_number = ? AND is_confirmed = 1
+         FOR UPDATE`,
         [room_id, cardNumber],
       );
       if (cardOwner) {
@@ -643,6 +645,30 @@ exports.confirmCard = async (req, res) => {
       return await reject(400, "Select a card first.");
     }
 
+    const [conflictingCards] = await connection.query(
+      `SELECT pending.card_number
+       FROM bingo_player_cards pending
+       JOIN bingo_player_cards confirmed
+         ON confirmed.room_id = pending.room_id
+        AND confirmed.card_number = pending.card_number
+        AND confirmed.is_confirmed = 1
+        AND confirmed.user_id <> pending.user_id
+       WHERE pending.room_id = ?
+         AND pending.user_id = ?
+         AND pending.is_confirmed = 0
+       ORDER BY pending.card_number`,
+      [room_id, user_id],
+    );
+    if (conflictingCards.length > 0) {
+      const cardNumbers = conflictingCards
+        .map(({ card_number }) => card_number)
+        .join(", ");
+      return await reject(
+        409,
+        `Card number ${cardNumbers} was confirmed by another player. Remove it and select a different card.`,
+      );
+    }
+
     const [[{ card_count: activeCardCount }]] = await connection.query(
       "SELECT COUNT(*) AS card_count FROM bingo_player_cards WHERE room_id = ? AND user_id = ?",
       [room_id, user_id],
@@ -720,6 +746,12 @@ exports.confirmCard = async (req, res) => {
   } catch (error) {
     if (connection) await connection.rollback();
     console.error("confirmCard error:", error);
+    if (error.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({
+        message:
+          "A selected card was confirmed by another player. Remove it and select a different card.",
+      });
+    }
     return res.status(500).json({ message: "Server error" });
   } finally {
     if (connection) connection.release();
@@ -906,7 +938,7 @@ exports.getTakenNumbers = async (req, res) => {
 
   try {
     const [rows] = await db.query(
-      "SELECT card_number FROM bingo_player_cards WHERE room_id = ?",
+      "SELECT card_number FROM bingo_player_cards WHERE room_id = ? AND is_confirmed = 1",
       [room_id]
     );
 

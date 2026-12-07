@@ -18,10 +18,11 @@ This repository contains the Express/MySQL API and grammY Telegram bot in
    socket URLs use `http://localhost:5000`.
 3. Apply the database migrations needed by your installation. Telegram account
    linking uses migrations 004 and 005; migration 006 adds multiple bingo-card
-   storage. Apply `007_add_withdrawal_recipient_details.sql` before using the
-   Telegram withdrawal flow so recipient phone/account information can be saved
-   with the admin-review request. Run each migration once against the same
-   database configured by `DATABASE_URL`.
+   storage. Apply `008_allow_pending_card_choices.sql` so players can select
+   the same card while choices are pending; a card is reserved when confirmed.
+   Apply `007_add_withdrawal_recipient_details.sql` before using the Telegram
+   withdrawal flow. Run each migration once against the same database
+   configured by `DATABASE_URL`.
 4. Install dependencies and start the backend in one terminal:
 
    ```powershell

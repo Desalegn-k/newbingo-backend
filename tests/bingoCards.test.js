@@ -4,15 +4,22 @@ const Module = require("node:module");
 
 const dbPath = require.resolve("../config/db");
 let activeDatabase;
+let databaseQuery;
 const dbModule = new Module(dbPath);
 dbModule.filename = dbPath;
 dbModule.loaded = true;
 dbModule.exports = {
   getConnection: async () => activeDatabase.connection,
+  query: async (...args) => databaseQuery(...args),
 };
 require.cache[dbPath] = dbModule;
 
-const { cancelCard, confirmCard, selectCard } = require("../controllers/bingoController");
+const {
+  cancelCard,
+  confirmCard,
+  getTakenNumbers,
+  selectCard,
+} = require("../controllers/bingoController");
 
 function createDatabase(overrides = {}) {
   const state = {
@@ -66,12 +73,34 @@ function createDatabase(overrides = {}) {
         );
         return [[card ? { id: card.id, is_confirmed: card.is_confirmed } : undefined].filter(Boolean), []];
       }
+      if (sql.startsWith("SELECT pending.card_number FROM bingo_player_cards")) {
+        const [roomId, userId] = params;
+        const pendingCards = state.cards.filter(
+          (item) =>
+            item.room_id === Number(roomId) &&
+            item.user_id === Number(userId) &&
+            item.is_confirmed === 0,
+        );
+        const cardNumbers = pendingCards
+          .filter((pending) =>
+            state.cards.some(
+              (confirmed) =>
+                confirmed.room_id === pending.room_id &&
+                confirmed.card_number === pending.card_number &&
+                confirmed.user_id !== pending.user_id &&
+                confirmed.is_confirmed === 1,
+            ),
+          )
+          .map(({ card_number }) => ({ card_number }));
+        return [cardNumbers, []];
+      }
       if (sql.startsWith("SELECT user_id FROM bingo_player_cards")) {
         const [roomId, cardNumber] = params;
         const card = state.cards.find(
           (item) =>
             item.room_id === Number(roomId) &&
-            item.card_number === Number(cardNumber),
+            item.card_number === Number(cardNumber) &&
+            (!sql.includes("is_confirmed = 1") || item.is_confirmed === 1),
         );
         return [[card ? { user_id: card.user_id } : undefined].filter(Boolean), []];
       }
@@ -258,7 +287,7 @@ test("card selection toggles a pending choice and enforces the four-card limit",
   assert.equal(database.state.cards.length, 3);
 });
 
-test("a card number reserved by another player cannot be selected", async () => {
+test("a pending card number remains available to other players", async () => {
   const database = createDatabase({
     cards: [
       {
@@ -277,8 +306,84 @@ test("a card number reserved by another player cannot be selected", async () => 
 
   await selectCard(request({ card_number: 12 }), res);
 
+  assert.equal(res.statusCode, 200);
+  assert.equal(database.state.cards.length, 2);
+  assert.ok(database.state.cards.every((card) => card.is_confirmed === 0));
+});
+
+test("a confirmed card number cannot be selected by another player", async () => {
+  const database = createDatabase({
+    cards: [
+      {
+        id: 8,
+        room_id: 5,
+        user_id: 2,
+        card_number: 12,
+        card: JSON.stringify({ B: [1], I: [2], N: [3], G: [4], O: [5] }),
+        is_confirmed: 1,
+        prize: 0,
+      },
+    ],
+  });
+  activeDatabase = database;
+  const res = createResponse();
+
+  await selectCard(request({ card_number: 12 }), res);
+
   assert.equal(res.statusCode, 400);
   assert.equal(database.state.cards.length, 1);
+});
+
+test("confirmation rejects a pending card already confirmed by another player", async () => {
+  const database = createDatabase({
+    user: { main_balance: 100, bonus_balance: 0 },
+    cards: [
+      {
+        id: 8,
+        room_id: 5,
+        user_id: 2,
+        card_number: 12,
+        card: JSON.stringify({ B: [1], I: [2], N: [3], G: [4], O: [5] }),
+        is_confirmed: 1,
+        prize: 0,
+      },
+      {
+        id: 9,
+        room_id: 5,
+        user_id: 1,
+        card_number: 12,
+        card: JSON.stringify({ B: [1], I: [2], N: [3], G: [4], O: [5] }),
+        is_confirmed: 0,
+        prize: 0,
+      },
+    ],
+  });
+  activeDatabase = database;
+  const res = createResponse();
+
+  await confirmCard(request(), res);
+
+  assert.equal(res.statusCode, 409);
+  assert.match(res.body.message, /card number 12 was confirmed by another player/i);
+  assert.equal(database.state.user.main_balance, 100);
+  assert.equal(
+    database.state.cards.find((card) => card.user_id === 1).is_confirmed,
+    0,
+  );
+});
+
+test("taken-number list includes confirmed cards only", async () => {
+  databaseQuery = async (sql, params) => {
+    assert.match(sql, /is_confirmed = 1/);
+    assert.deepEqual(params, ["5"]);
+    return [[{ card_number: 12 }], []];
+  };
+  const res = createResponse();
+
+  await getTakenNumbers({ params: { room_id: "5" } }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body, { taken: [12] });
 });
 
 test("confirmation charges every selected card in one transaction", async () => {

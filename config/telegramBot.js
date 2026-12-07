@@ -244,7 +244,7 @@ async function handleWalletMessage(ctx) {
       );
       walletFlows.delete(key);
       await ctx.reply(
-        "✅የገንዘብ ማስቀመጥ ጥያቄዎ በተሳካ ሁኔታ ተቀባይነት አኝቷል። ባለቤቱ  ፍጥነት ያረጋግጠዋል። ሂሳብዎን ለማየት እባክዎ ቦቱን እንደገና ያስጀምሩ። 👉 /start bot.",
+        "✅የገንዘብ ማስቀመጥ ጥያቄዎ በተሳካ ሁኔታ ተቀባይነት አኝቷል። ባለቤቱ  ብፍጥነት ያረጋግጠዋል። ሂሳብዎን ለማየት እባክዎ ቦቱን እንደገና ያስጀምሩ። 👉 /start bot.",
       );
       return;
     }
@@ -288,7 +288,7 @@ async function handleWalletMessage(ctx) {
 
     if (state.step === "cbe_account_holder") {
       if (!value) {
-        await ctx.reply("የአካዉንት ባለቤቱን ስም ይላኩ:", {
+        await ctx.reply("✅የአካዉንት ባለቤቱን ስም ይላኩ:", {
           reply_markup: getWalletCancelKeyboard(),
         });
         return;
@@ -429,7 +429,7 @@ function startTelegramBot() {
     const key = getTelegramUserKey(ctx);
     const state = key ? walletFlows.get(key) : null;
     if (!state || state.flow !== "deposit" || state.step !== "deposit_method") {
-      await ctx.reply("Start a new deposit from the main menu.");
+      await ctx.reply("✅Start a new deposit from the main menu.");
       return;
     }
     state.method = ctx.match[1];
@@ -464,13 +464,13 @@ function startTelegramBot() {
     state.method = ctx.match[1];
     if (state.method === "telebirr") {
       state.step = "telebirr_phone";
-      await ctx.reply("ትክክለኛ የTELEBirr ስልክ ቁጥር ይላኩ (በ09 የሚጀምር):", {
+      await ctx.reply("✅ትክክለኛ የTELEBirr ስልክ ቁጥር ይላኩ (በ09 የሚጀምር):", {
         reply_markup: getWalletCancelKeyboard(),
       });
       return;
     }
     state.step = "cbe_account";
-    await ctx.reply("ትክክለኛ የCBE አካውንት ቁጥር ይላኩ:", {
+    await ctx.reply("✅ትክክለኛ የCBE አካውንት ቁጥር ይላኩ:", {
       reply_markup: getWalletCancelKeyboard(),
     });
   });
@@ -479,7 +479,7 @@ function startTelegramBot() {
     await ctx.answerCallbackQuery();
     walletFlows.delete(getTelegramUserKey(ctx));
     await ctx.editMessageText(
-      "ጥያቄዎ ብትክክል ተቋርጧል. ወደ ዋናው ዝርዝር ለመለስ እሄን 👉/menu ይንኩ.",
+      "❌ጥያቄዎ ብትክክል ተቋርጧል. ወደ ዋናው ዝርዝር ለመለስ እሄን 👉/menu ይንኩ.",
       {
         reply_markup: { inline_keyboard: [] },
       },
@@ -488,7 +488,7 @@ function startTelegramBot() {
 
   bot.command("cancel", async (ctx) => {
     walletFlows.delete(getTelegramUserKey(ctx));
-    await ctx.reply("ጥያቄዎ ብትክክል ተቋርጧል. ወደ ዋናው ዝርዝር ለመለስ እሄን 👉/menu ይንኩ.");
+    await ctx.reply("❌ጥያቄዎ ብትክክል ተቋርጧል. ወደ ዋናው ዝርዝር ለመለስ እሄን 👉/menu ይንኩ.");
   });
 
   bot.on("message:text", handleWalletMessage);
@@ -543,7 +543,7 @@ function startTelegramBot() {
         initialBonusBalance: process.env.INITIAL_BONUS_BALANCE,
       });
     } catch (error) {
-      console.error("Telegram account registration failed:", error.message);
+      console.error("❌Telegram account registration failed:", error.message);
       await ctx.reply(text.registrationFailed);
       return;
     }
@@ -555,11 +555,11 @@ function startTelegramBot() {
   });
 
   bot.catch((error) => {
-    console.error("Telegram update failed:", error.message);
+    console.error("❌Telegram update failed:", error.message);
   });
 
   bot.start().catch((error) => {
-    console.error("Telegram bot polling failed:", error.message);
+    console.error("❌Telegram bot polling failed:", error.message);
   });
   console.info("Telegram bot polling is enabled.");
   return bot;

@@ -664,7 +664,7 @@ exports.confirmCard = async (req, res) => {
     const bonusDeduction = Math.min(bonus_balance, confirmationTotal);
     const mainDeduction = confirmationTotal - bonusDeduction;
     if (main_balance < mainDeduction) {
-      return await reject(400, "Insufficient balance");
+      return await reject(400, "Insufficient balance(በቂ ብር የለዎትም).");
     }
 
     await connection.query(

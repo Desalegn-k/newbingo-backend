@@ -54,7 +54,7 @@ async function createDirectWithdrawRequest({
       throw error;
     }
     if (Number(user.main_balance) < withdrawAmount) {
-      const error = new Error("Insufficient Balance");
+      const error = new Error("Insufficient Balance(በቂ ብር የለዎትም)");
       error.status = 400;
       throw error;
     }
@@ -230,7 +230,7 @@ exports.requestManualWithdraw = async (req, res) => {
     if (Number(user.main_balance) < withdrawAmount) {
       await connection.rollback();
       transactionStarted = false;
-      return res.status(400).json({ msg: "Insufficient Balance" });
+      return res.status(400).json({ msg: "Insufficient Balance(በቂ ብር የለዎትም)" });
     }
 
     await connection.query(

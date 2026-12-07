@@ -1,6 +1,6 @@
 function validatePhoneByCountry(fullPhone) {
   const countryRules = {
-    "+251": { length: 9, firstDigit: "9" },
+    "+251": { length: 9, firstDigits: ["7", "9"] },
     "+1": { length: 10 },
     "+44": { length: 10 },
     "+254": { length: 9 },
@@ -18,7 +18,7 @@ function validatePhoneByCountry(fullPhone) {
   return (
     /^\d+$/.test(localNumber) &&
     localNumber.length === rule.length &&
-    (!rule.firstDigit || localNumber[0] === rule.firstDigit)
+    (!rule.firstDigits || rule.firstDigits.includes(localNumber[0]))
   );
 }
 
@@ -33,7 +33,7 @@ function normalizeTelegramPhone(value) {
       phone = `+${phone}`;
     } else if (phone.startsWith("0")) {
       phone = `+251${phone.slice(1)}`;
-    } else if (/^9\d{8}$/.test(phone)) {
+    } else if (/^[79]\d{8}$/.test(phone)) {
       phone = `+251${phone}`;
     } else {
       return null;

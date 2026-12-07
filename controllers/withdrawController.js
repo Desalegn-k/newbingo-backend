@@ -114,7 +114,7 @@ exports.directWithdraw = async (req, res) => {
       recipientPhone,
     });
     return res.json({
-      msg: "Direct withdrawal successful. The balance will be added to your account in a few minutes.",
+      msg: "✅ Direct withdrawal successful. The balance will be added to your account in a few minutes.",
     });
   } catch (err) {
     return res.status(err.status || 500).json({ msg: err.message });

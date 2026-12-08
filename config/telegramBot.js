@@ -264,6 +264,21 @@ async function handleWalletMessage(ctx) {
         return;
       }
       state.recipientPhone = value;
+      state.step = "telebirr_account_holder";
+      await ctx.reply("✅የTELEBirr አካዉንት ባለቤቱን ሙሉ ስም ይላኩ:", {
+        reply_markup: getWalletCancelKeyboard(),
+      });
+      return;
+    }
+
+    if (state.step === "telebirr_account_holder") {
+      if (!value) {
+        await ctx.reply("✅የTELEBirr አካዉንት ባለቤቱን ሙሉ ስም ይላኩ:", {
+          reply_markup: getWalletCancelKeyboard(),
+        });
+        return;
+      }
+      state.recipientAccountHolder = value;
       state.step = "withdraw_amount";
       await ctx.reply("✅እባክዎ ማዉጣት የሚፈልጉትን የብር መጠን ያስገቡ (minimum 100 ETB):", {
         reply_markup: getWalletCancelKeyboard(),

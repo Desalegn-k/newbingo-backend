@@ -69,7 +69,8 @@ exports.createRoom = async (req, res) => {
 exports.getAvailableRooms = async (req, res) => {
   const [rooms] = await db.query(
     `SELECT b.*,
-            (SELECT COUNT(*) FROM bingo_players bp WHERE bp.room_id = b.id) AS player_count
+            (SELECT COUNT(*) FROM bingo_player_cards bpc
+             WHERE bpc.room_id = b.id AND bpc.is_confirmed = 1) AS confirmed_card_count
 FROM bingo_rooms b
 JOIN (
     SELECT entry_fee, MIN(id) AS min_id

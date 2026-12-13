@@ -14,8 +14,15 @@ const card = {
 
 const events = [];
 const payoutInsert = [];
+const balanceUpdates = [];
 let roomStatus = "started";
 let savedCard;
+let playerCards = [{
+  id: 21,
+  user_id: 7,
+  card: JSON.stringify(card),
+  card_number: 14,
+}];
 
 const dbPath = require.resolve("../config/db");
 const dbModule = new Module(dbPath);
@@ -28,12 +35,7 @@ dbModule.exports = {
       return [[{ status: roomStatus }], []];
     }
     if (statement.startsWith("SELECT id, user_id, card, card_number")) {
-      return [[{
-        id: 21,
-        user_id: 7,
-        card: JSON.stringify(card),
-        card_number: 14,
-      }], []];
+      return [playerCards, []];
     }
     if (statement.startsWith("UPDATE bingo_player_cards SET card=")) {
       savedCard = JSON.parse(params[0]);
@@ -46,7 +48,11 @@ dbModule.exports = {
       return [[{ cnt: 2 }], []];
     }
     if (statement.startsWith("SELECT u.username, bpc.card_number")) {
-      return [[{ username: "Winner", card_number: 14 }], []];
+      const winnerCard = playerCards.find(({ id }) => id === params[0]);
+      return [[{
+        username: `Winner ${winnerCard.user_id}`,
+        card_number: winnerCard.card_number,
+      }], []];
     }
     if (statement.startsWith("UPDATE bingo_rooms SET status='finished'")) {
       roomStatus = "finished";
@@ -65,10 +71,13 @@ dbModule.exports = {
         payoutInsert.push({ statement, params });
         return [{ insertId: 1 }, []];
       }
+      if (statement.startsWith("UPDATE users SET main_balance = main_balance + ?")) {
+        balanceUpdates.push(params);
+        return [{ affectedRows: 1 }, []];
+      }
       if (
         statement.startsWith("UPDATE bingo_player_cards SET is_winner=1") ||
-        statement.startsWith("UPDATE bingo_players SET is_winner=1") ||
-        statement.startsWith("UPDATE users SET main_balance = main_balance + ?")
+        statement.startsWith("UPDATE bingo_players SET is_winner=1")
       ) {
         return [{ affectedRows: 1 }, []];
       }
@@ -102,5 +111,39 @@ test("a winning card automatically pays out and ends the game", async () => {
   assert.deepEqual(payoutInsert[0].params, [3, 7, 20, 4, 16]);
   assert.ok(events.some(({ event }) => event === "winner_declared"));
   assert.ok(events.some(({ event }) => event === "room_3_finished"));
+  assert.equal(roomStatus, "finished");
+});
+
+test("simultaneous winners split the prize equally", async () => {
+  roomStatus = "started";
+  playerCards = [
+    { id: 31, user_id: 7, card: JSON.stringify(card), card_number: 14 },
+    { id: 32, user_id: 8, card: JSON.stringify(card), card_number: 15 },
+  ];
+  payoutInsert.length = 0;
+  balanceUpdates.length = 0;
+
+  const io = {
+    to: (room) => ({
+      emit: (event, payload) => events.push({ room, event, payload }),
+    }),
+  };
+
+  await startGameEngine(io, 4);
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+
+  assert.equal(payoutInsert.length, 2);
+  assert.deepEqual(
+    payoutInsert.map(({ params }) => params),
+    [
+      [4, 7, 20, 4, 8],
+      [4, 8, 20, 4, 8],
+    ],
+  );
+  assert.deepEqual(balanceUpdates, [[8, 7], [8, 8]]);
+  const winnerEvents = events.filter(
+    ({ room, event }) => room === "room_4" && event === "winner_declared",
+  );
+  assert.deepEqual(winnerEvents.map(({ payload }) => payload.prize), [8, 8]);
   assert.equal(roomStatus, "finished");
 });

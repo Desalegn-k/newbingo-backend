@@ -51,6 +51,7 @@ exports.startGameEngine = async (io, room_id) => {
       [room_id],
     );
 
+    const winningCards = [];
     for (const bingoCard of cards) {
       if (!bingoCard.card) continue;
 
@@ -74,62 +75,69 @@ exports.startGameEngine = async (io, room_id) => {
 
       // Check if this player wins
       if (checkBingoWinner(card)) {
+        winningCards.push({ bingoCard, card });
+      }
+    }
+
+    if (winningCards.length) {
+      try {
+        const [[roomInfo]] = await db.query(
+          "SELECT entry_fee FROM bingo_rooms WHERE id = ?",
+          [room_id],
+        );
+        const entryFee = Number(roomInfo.entry_fee);
+
+        const [[countRow]] = await db.query(
+          "SELECT COUNT(*) AS cnt FROM bingo_player_cards WHERE room_id = ? AND is_confirmed = 1",
+          [room_id],
+        );
+        const confirmedCardCount = Number(countRow.cnt);
+
+        const totalPool = entryFee * confirmedCardCount;
+        const platformFee = totalPool * 0.2;
+        const totalPrize = totalPool - platformFee;
+        const winnersByUser = new Map();
+        for (const winner of winningCards) {
+          if (!winnersByUser.has(winner.bingoCard.user_id)) {
+            winnersByUser.set(winner.bingoCard.user_id, winner);
+          }
+        }
+        const prizePerWinner = totalPrize / winnersByUser.size;
+
+        const conn = await db.getConnection();
         try {
-          // 1) Fetch entry fee
-          const [[roomInfo]] = await db.query(
-            "SELECT entry_fee FROM bingo_rooms WHERE id = ?",
-            [room_id],
-          );
-          const entryFee = Number(roomInfo.entry_fee);
+          await conn.beginTransaction();
 
-          // 2) Count confirmed cards for the entry-fee pool
-          const [[countRow]] = await db.query(
-            "SELECT COUNT(*) AS cnt FROM bingo_player_cards WHERE room_id = ? AND is_confirmed = 1",
-            [room_id],
-          );
-          const confirmedCardCount = Number(countRow.cnt);
-
-          // 3) Calculate pool and prize
-          const totalPool = entryFee * confirmedCardCount;
-          const platformFee = totalPool * 0.2;
-          const prize = totalPool - platformFee;
-
-          // 4) Transaction for safety
-          const conn = await db.getConnection();
-          try {
-            await conn.beginTransaction();
-
-            // mark winner
+          for (const { bingoCard } of winningCards) {
             await conn.query(
               "UPDATE bingo_player_cards SET is_winner=1 WHERE id=?",
               [bingoCard.id],
             );
+          }
+          for (const [userId] of winnersByUser) {
             await conn.query(
               "UPDATE bingo_players SET is_winner=1 WHERE room_id=? AND user_id=?",
-              [room_id, bingoCard.user_id],
+              [room_id, userId],
             );
-
-            // update balance of winner
             await conn.query(
               "UPDATE users SET main_balance = main_balance + ? WHERE id = ?",
-              [prize, bingoCard.user_id],
+              [prizePerWinner, userId],
             );
-
-            // insert payout logs
             await conn.query(
               "INSERT INTO bingo_payouts (room_id, winner_user_id, total_pool, platform_fee, prize_amount) VALUES (?,?,?,?,?)",
-              [room_id, bingoCard.user_id, totalPool, platformFee, prize],
+              [room_id, userId, totalPool, platformFee, prizePerWinner],
             );
-
-            await conn.commit();
-          } catch (err) {
-            await conn.rollback();
-            throw err;
-          } finally {
-            conn.release();
           }
 
-          // 5) Get winner info (username, selected_number) and include the card
+          await conn.commit();
+        } catch (err) {
+          await conn.rollback();
+          throw err;
+        } finally {
+          conn.release();
+        }
+
+        for (const [userId, { bingoCard, card }] of winnersByUser) {
           const [[winnerInfo]] = await db.query(
             `SELECT u.username, bpc.card_number
              FROM bingo_player_cards bpc
@@ -139,21 +147,20 @@ exports.startGameEngine = async (io, room_id) => {
           );
 
           io.to(`room_${room_id}`).emit("winner_declared", {
-            user_id: bingoCard.user_id,
+            user_id: userId,
             username: winnerInfo.username,
-            prize: prize,
+            prize: prizePerWinner,
             total_pool: totalPool,
             platform_fee: platformFee,
             user_selected_number: winnerInfo.card_number,
-            card: card, // <-- include winner's card
+            card,
           });
-
-          // 6) End game after awarding
-          await endGame(io, room_id);
-          return;
-        } catch (err) {
-          console.error("PAYOUT ERROR:", err);
         }
+
+        await endGame(io, room_id);
+        return;
+      } catch (err) {
+        console.error("PAYOUT ERROR:", err);
       }
     }
 

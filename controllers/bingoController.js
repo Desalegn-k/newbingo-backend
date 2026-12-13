@@ -671,6 +671,45 @@ exports.confirmCard = async (req, res) => {
       );
     }
 
+    const selectedCardNumbers = selectedCards.map(({ card_number }) => card_number);
+    const placeholders = selectedCardNumbers.map(() => "?").join(", ");
+    const [otherPendingCards] = await connection.query(
+      `SELECT id, user_id FROM bingo_player_cards
+       WHERE room_id = ? AND card_number IN (${placeholders})
+         AND user_id <> ? AND is_confirmed = 0
+       FOR UPDATE`,
+      [room_id, ...selectedCardNumbers, user_id],
+    );
+    if (otherPendingCards.length > 0) {
+      const pendingCardIds = otherPendingCards.map(({ id }) => id);
+      const deletePlaceholders = pendingCardIds.map(() => "?").join(", ");
+      await connection.query(
+        `DELETE FROM bingo_player_cards WHERE id IN (${deletePlaceholders})`,
+        pendingCardIds,
+      );
+
+      const affectedUserIds = new Set(
+        otherPendingCards.map(({ user_id: pendingUserId }) => pendingUserId),
+      );
+      for (const pendingUserId of affectedUserIds) {
+        const [[nextCard]] = await connection.query(
+          `SELECT card_number, card FROM bingo_player_cards
+           WHERE room_id = ? AND user_id = ? ORDER BY id LIMIT 1`,
+          [room_id, pendingUserId],
+        );
+        await connection.query(
+          `UPDATE bingo_players SET selected_number = ?, card = ?
+           WHERE room_id = ? AND user_id = ?`,
+          [
+            nextCard?.card_number ?? null,
+            nextCard?.card ?? null,
+            room_id,
+            pendingUserId,
+          ],
+        );
+      }
+    }
+
     const [[{ card_count: activeCardCount }]] = await connection.query(
       "SELECT COUNT(*) AS card_count FROM bingo_player_cards WHERE room_id = ? AND user_id = ?",
       [room_id, user_id],

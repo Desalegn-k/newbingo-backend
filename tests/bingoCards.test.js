@@ -36,6 +36,7 @@ function createDatabase(overrides = {}) {
     nextCardId: 1,
     ...overrides,
   };
+  state.players = overrides.players || [state.player];
 
   const connection = {
     async beginTransaction() {
@@ -61,7 +62,26 @@ function createDatabase(overrides = {}) {
         return [[state.room], []];
       }
       if (sql.startsWith("SELECT id FROM bingo_players")) {
-        return [[state.player ? { id: state.player.id } : undefined].filter(Boolean), []];
+        const [, userId] = params;
+        const player = state.players.find(
+          (item) => item.user_id === Number(userId),
+        );
+        return [[player ? { id: player.id } : undefined].filter(Boolean), []];
+      }
+      if (sql.startsWith("SELECT id, user_id FROM bingo_player_cards")) {
+        const [roomId, ...paramsAfterRoom] = params;
+        const userId = Number(paramsAfterRoom.pop());
+        const cardNumbers = paramsAfterRoom.map(Number);
+        const cards = state.cards
+          .filter(
+            (item) =>
+              item.room_id === Number(roomId) &&
+              item.user_id !== userId &&
+              item.is_confirmed === 0 &&
+              cardNumbers.includes(item.card_number),
+          )
+          .map(({ id, user_id }) => ({ id, user_id }));
+        return [cards, []];
       }
       if (sql.startsWith("SELECT id, is_confirmed FROM bingo_player_cards")) {
         const [roomId, userId, cardNumber] = params;
@@ -158,7 +178,10 @@ function createDatabase(overrides = {}) {
         return [{ insertId: inserted.id }, []];
       }
       if (sql.startsWith("DELETE FROM bingo_player_cards")) {
-        state.cards = state.cards.filter((card) => card.id !== Number(params[0]));
+        const deletedIds = sql.includes(" IN ")
+          ? params.map(Number)
+          : [Number(params[0])];
+        state.cards = state.cards.filter((card) => !deletedIds.includes(card.id));
         return [{ affectedRows: 1 }, []];
       }
       if (sql.startsWith("SELECT card_number, card FROM bingo_player_cards")) {
@@ -218,10 +241,17 @@ function createDatabase(overrides = {}) {
         return [[{ count: userIds.size }], []];
       }
       if (sql.startsWith("UPDATE bingo_players SET selected_number")) {
-        const [selectedNumber, card, playerId] = params;
-        if (state.player?.id === Number(playerId)) {
-          state.player.selected_number = selectedNumber;
-          state.player.card = card;
+        const [selectedNumber, card, roomIdOrPlayerId, userId] = params;
+        const player = userId === undefined
+          ? state.players.find((item) => item.id === Number(roomIdOrPlayerId))
+          : state.players.find(
+              (item) =>
+                item.room_id === Number(roomIdOrPlayerId) &&
+                item.user_id === Number(userId),
+            );
+        if (player) {
+          player.selected_number = selectedNumber;
+          player.card = card;
         }
         return [{ affectedRows: 1 }, []];
       }
@@ -369,6 +399,65 @@ test("confirmation rejects a pending card already confirmed by another player", 
   assert.equal(
     database.state.cards.find((card) => card.user_id === 1).is_confirmed,
     0,
+  );
+});
+
+test("confirming a card removes the same pending card from other players", async () => {
+  const database = createDatabase({
+    user: { main_balance: 100, bonus_balance: 0 },
+    players: [
+      { id: 77, room_id: 5, user_id: 1, prize: 0 },
+      { id: 78, room_id: 5, user_id: 2, prize: 0 },
+    ],
+    cards: [
+      {
+        id: 8,
+        room_id: 5,
+        user_id: 1,
+        card_number: 12,
+        card: JSON.stringify({ B: [1], I: [2], N: [3], G: [4], O: [5] }),
+        is_confirmed: 0,
+        prize: 0,
+      },
+      {
+        id: 9,
+        room_id: 5,
+        user_id: 2,
+        card_number: 12,
+        card: JSON.stringify({ B: [1], I: [2], N: [3], G: [4], O: [5] }),
+        is_confirmed: 0,
+        prize: 0,
+      },
+      {
+        id: 10,
+        room_id: 5,
+        user_id: 2,
+        card_number: 13,
+        card: JSON.stringify({ B: [1], I: [2], N: [3], G: [4], O: [5] }),
+        is_confirmed: 0,
+        prize: 0,
+      },
+    ],
+  });
+  activeDatabase = database;
+  const res = createResponse();
+
+  await confirmCard(request(), res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(
+    database.state.cards
+      .filter((card) => card.user_id === 2)
+      .map((card) => card.card_number),
+    [13],
+  );
+  const otherPlayer = database.state.players.find(
+    (player) => player.user_id === 2,
+  );
+  assert.equal(otherPlayer.selected_number, 13);
+  assert.equal(
+    otherPlayer.card,
+    database.state.cards.find((card) => card.user_id === 2).card,
   );
 });
 

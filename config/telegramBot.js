@@ -10,7 +10,8 @@ const walletFlows = new Map();
 
 const translations = {
   en: {
-    menuUnavailable: "The Mini App is not configured yet. Please try again later.",
+    menuUnavailable:
+      "The Mini App is not configured yet. Please try again later.",
     welcome: (name, user) =>
       `Welcome to Bright Bingo, ${name || user.username}!\n\n` +
       `📱 Phone: ${user.phone}\n` +
@@ -29,12 +30,15 @@ const translations = {
     amharic: "አማርኛ",
     privateStart: "Please open a private chat with this bot to register.",
     privateMenu: "Please open a private chat with this bot to use the menu.",
-    register: "Welcome to Briht Bingo! Share your own phone number to register and open the Mini App.",
-    registerFirst: "Please register first by sharing your own phone number.",
-    sharePhone: "📱 Share Phone Number",
-    shareOwnPhone: "Please share your own phone number using the button below.",
-    invalidPhone: "That phone number could not be validated. Please share a valid number.",
-    registrationFailed: "Registration could not be completed. Please try again.",
+    register:
+      "እንኳን ወደ Bright Bingo በደና መጡ! እባክዎ ለመመዝገብና ጨዋታዉን ለመክፈት ከታች ያለውን በመንካት ስልክ ቁጥር ያጋሩ።",
+    registerFirst: "በመጀመሪያ ስልክ ቁጥርዎን በማጋራት ይመዝገቡ።",
+    sharePhone: "📱 ስልክ ቁጥር ያጋሩ",
+    shareOwnPhone: "እባክዎ ከታች ባለው ቁልፍ የራስዎን ስልክ ቁጥር ያጋሩ።",
+    invalidPhone:
+      "That phone number could not be validated. Please share a valid number.",
+    registrationFailed:
+      "Registration could not be completed. Please try again.",
     accountReady: "Your account is ready.",
   },
   am: {
@@ -57,7 +61,8 @@ const translations = {
     amharic: "አማርኛ",
     privateStart: "ለመመዝገብ እባክዎ ከቦቱ ጋር በግል ውይይት ይክፈቱ።",
     privateMenu: "ማውጫውን ለመጠቀም እባክዎ ከቦቱ ጋር በግል ውይይት ይክፈቱ።",
-    register: "ወደ Bright Bingo እንኳን በደህና መጡ! ለመመዝገብና Mini App ለመክፈት የራስዎን ስልክ ቁጥር ያጋሩ።",
+    register:
+      "ወደ Bright Bingo እንኳን በደህና መጡ! ለመመዝገብና Mini App ለመክፈት የራስዎን ስልክ ቁጥር ያጋሩ።",
     registerFirst: "እባክዎ የራስዎን ስልክ ቁጥር በማጋራት መጀመሪያ ይመዝገቡ።",
     sharePhone: "📱 ስልክ ቁጥር ያጋሩ",
     shareOwnPhone: "እባክዎ ከታች ባለው ቁልፍ የራስዎን ስልክ ቁጥር ያጋሩ።",

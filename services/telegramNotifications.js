@@ -41,12 +41,12 @@ async function notifyDepositDecision(userId, status, amount) {
       maximumFractionDigits: 2,
     });
     const message = [
-      `💵Deposit request update / የተቀማጭ ጥያቄ ዝማኔ\n\n`,
+      `💵Deposit request update / የተቀማጭ ብር ጥያቄ\n`,
       `📊Status / ሁኔታ: ${statusLabel}`,
-      `💰Amount / መጠን: ${amountLabel} ETB`,
+      `💰Amount / መጠን: ${amountLabel} ETB\n 👉/start bot`,
       approved
-        ? "\n\n✅The amount has been added to your balance. / ገንዘቡ ወደ ቀሪ ሂሳብዎ ተጨምሯል። /start"
-        : "\n\nIf you need help, please contact support. / እርዳታ ከፈለጉ እባክዎ ድጋፍን ያነጋግሩ።",
+        ? "\n✅The amount has been added to your balance. / ገንዘቡ ወደ ቀሪ ሂሳብዎ ተጨምሯል።\n"
+        : "If you need help, please contact support. / እርዳታ ከፈለጉ እባክዎ እዚህ ጋ ይላኩልን።",
       `Support / ድጋፍ: https://t.me/BrightBingoSupporter`,
     ].join("\n");
 

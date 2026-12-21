@@ -35,18 +35,18 @@ async function notifyDepositDecision(userId, status, amount) {
 
     const approved = status === "approved";
     const statusLabel = approved
-      ? "APPROVED / ጸድቋል"
-      : "REJECTED / ውድቅ ተደርጓል";
+      ? "✅APPROVED / ጸድቋል"
+      : "❌REJECTED / ውድቅ ተደርጓል";
     const amountLabel = Number(amount).toLocaleString("en-US", {
       maximumFractionDigits: 2,
     });
     const message = [
-      `Deposit request update / የተቀማጭ ጥያቄ ዝማኔ`,
-      `Status / ሁኔታ: ${statusLabel}`,
-      `Amount / መጠን: ${amountLabel} ETB`,
+      `💵Deposit request update / የተቀማጭ ጥያቄ ዝማኔ\n\n`,
+      `📊Status / ሁኔታ: ${statusLabel}`,
+      `💰Amount / መጠን: ${amountLabel} ETB`,
       approved
-        ? "The amount has been added to your balance. / ገንዘቡ ወደ ቀሪ ሂሳብዎ ተጨምሯል።"
-        : "If you need help, please contact support. / እርዳታ ከፈለጉ እባክዎ ድጋፍን ያነጋግሩ።",
+        ? "\n\n✅The amount has been added to your balance. / ገንዘቡ ወደ ቀሪ ሂሳብዎ ተጨምሯል። /start"
+        : "\n\nIf you need help, please contact support. / እርዳታ ከፈለጉ እባክዎ ድጋፍን ያነጋግሩ።",
       `Support / ድጋፍ: https://t.me/BrightBingoSupporter`,
     ].join("\n");
 

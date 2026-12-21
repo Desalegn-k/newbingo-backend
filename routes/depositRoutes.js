@@ -12,6 +12,12 @@ router.post(
   depositController.confirmDeposit
 );
 router.post(
+  "/reject",
+  verifyToken,
+  verifyAdmin,
+  depositController.rejectDeposit,
+);
+router.post(
   "/submit-ref",
   verifyToken,
   depositController.submitDepositReference,

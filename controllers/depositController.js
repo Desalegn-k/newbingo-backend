@@ -220,34 +220,81 @@ exports.submitDepositReference = async (req, res) => {
 
 exports.confirmDeposit = async (req, res) => {
   const { transactionId } = req.body;
+  let connection;
 
   try {
-    const [rows] = await db.query("SELECT * FROM transactions WHERE id = ?", [
-      transactionId,
-    ]);
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    const [rows] = await connection.query(
+      "SELECT * FROM transactions WHERE id = ? FOR UPDATE",
+      [transactionId],
+    );
 
-    if (rows.length === 0)
+    if (rows.length === 0) {
+      await connection.rollback();
       return res.status(404).json({ msg: "Transaction not found" });
+    }
 
     const transaction = rows[0];
 
-    if (transaction.status !== "pending")
+    if (transaction.type !== "deposit") {
+      await connection.rollback();
+      return res.status(400).json({ msg: "Transaction is not a deposit" });
+    }
+
+    if (transaction.status !== "pending") {
+      await connection.rollback();
       return res.status(400).json({ msg: "Transaction already processed" });
+    }
 
     // Add to balance
-    await db.query(
+    await connection.query(
       "UPDATE users SET main_balance = main_balance + ? WHERE id = ?",
       [transaction.amount, transaction.user_id]
     );
 
     // update transaction
-    await db.query("UPDATE transactions SET status = 'success' WHERE id = ?", [
+    await connection.query("UPDATE transactions SET status = 'approved' WHERE id = ?", [
       transactionId,
     ]);
 
+    await connection.commit();
     return res.json({ success: true, msg: "Deposit confirmed" });
   } catch (err) {
-    console.log(err);
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error("Deposit approval rollback failed:", rollbackError);
+      }
+    }
+    console.error(err);
+    return res.status(500).json({ msg: "Server error" });
+  } finally {
+    if (connection) connection.release();
+  }
+};
+
+exports.rejectDeposit = async (req, res) => {
+  const { transactionId } = req.body;
+
+  try {
+    const [result] = await db.query(
+      `UPDATE transactions
+       SET status = 'rejected'
+       WHERE id = ? AND type = 'deposit' AND status = 'pending'`,
+      [transactionId],
+    );
+
+    if (result.affectedRows === 0) {
+      return res
+        .status(400)
+        .json({ msg: "Transaction is not a pending deposit" });
+    }
+
+    return res.json({ success: true, msg: "Deposit rejected" });
+  } catch (err) {
+    console.error(err);
     return res.status(500).json({ msg: "Server error" });
   }
 };
@@ -256,12 +303,14 @@ exports.confirmDeposit = async (req, res) => {
 exports.getPendingDeposits = async (req, res) => {
   try {
     const [rows] = await db.query(`
-      SELECT transactions.*, users.phone 
+      SELECT transactions.id, transactions.user_id, transactions.type,
+             transactions.amount, transactions.method,
+             CASE WHEN transactions.status = 'success' THEN 'approved'
+                  ELSE transactions.status END AS status,
+             transactions.external_ref, transactions.created_at, users.phone
       FROM transactions 
       JOIN users ON transactions.user_id = users.id 
-      WHERE transactions.type='deposit' 
-        AND transactions.status='pending'
-         
+      WHERE transactions.type = 'deposit'
     `);
     res.json(rows);
   } catch (err) {
@@ -273,7 +322,10 @@ exports.getPendingDeposits = async (req, res) => {
 exports.getMyDepositHistory = async (req, res) => {
   try {
     const [rows] = await db.query(
-      `SELECT id, amount, method, status, external_ref, created_at
+      `SELECT id, amount, method,
+              CASE WHEN status = 'success' THEN 'approved'
+                   ELSE status END AS status,
+              external_ref, created_at
        FROM transactions
        WHERE user_id = ? AND type = 'deposit'
        ORDER BY created_at DESC, id DESC`,

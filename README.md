@@ -21,8 +21,9 @@ This repository contains the Express/MySQL API and grammY Telegram bot in
    storage. Apply `008_allow_pending_card_choices.sql` so players can select
    the same card while choices are pending; a card is reserved when confirmed.
    Apply `007_add_withdrawal_recipient_details.sql` before using the Telegram
-   withdrawal flow. Run each migration once against the same database
-   configured by `DATABASE_URL`.
+   withdrawal flow, and `009_allow_deposit_decision_statuses.sql` to support
+   approved and rejected deposit statuses. Run each migration once against the
+   same database configured by `DATABASE_URL`.
 4. Install dependencies and start the backend in one terminal:
 
    ```powershell
@@ -47,8 +48,9 @@ This repository contains the Express/MySQL API and grammY Telegram bot in
 
 - **Deposit:** choose Deposit, send an amount, select TELEBirr or CBE, then
   paste the receipt link, transaction/reference, or full payment message.
-  Requests appear in the admin deposit transaction list as pending; confirming
-  one credits the user's main balance.
+  Requests appear in the admin deposit transaction list as pending; approving
+  one credits the user's main balance, and rejecting one records its rejected
+  status without crediting the balance.
 - **Withdraw:** choose Withdraw and a method. TELEBirr asks for a receiving
   mobile number; CBE asks for the account number and holder name. The bot checks
   the 100 ETB minimum and available main balance, deducts the amount, and adds a

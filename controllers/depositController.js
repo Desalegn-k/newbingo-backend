@@ -1,4 +1,5 @@
 const db = require("../config/db");
+const { notifyDepositDecision } = require("../services/telegramNotifications");
 
 exports.deposit = async (req, res) => {
   const userId = req.user.id;
@@ -259,7 +260,16 @@ exports.confirmDeposit = async (req, res) => {
     ]);
 
     await connection.commit();
-    return res.json({ success: true, msg: "Deposit confirmed" });
+    const notificationSent = await notifyDepositDecision(
+      transaction.user_id,
+      "approved",
+      transaction.amount,
+    );
+    return res.json({
+      success: true,
+      msg: "Deposit confirmed",
+      notificationSent,
+    });
   } catch (err) {
     if (connection) {
       try {
@@ -279,6 +289,18 @@ exports.rejectDeposit = async (req, res) => {
   const { transactionId } = req.body;
 
   try {
+    const [transactions] = await db.query(
+      `SELECT user_id, amount
+       FROM transactions
+       WHERE id = ? AND type = 'deposit' AND status = 'pending'`,
+      [transactionId],
+    );
+    if (transactions.length === 0) {
+      return res
+        .status(400)
+        .json({ msg: "Transaction is not a pending deposit" });
+    }
+
     const [result] = await db.query(
       `UPDATE transactions
        SET status = 'rejected'
@@ -292,7 +314,17 @@ exports.rejectDeposit = async (req, res) => {
         .json({ msg: "Transaction is not a pending deposit" });
     }
 
-    return res.json({ success: true, msg: "Deposit rejected" });
+    const transaction = transactions[0];
+    const notificationSent = await notifyDepositDecision(
+      transaction.user_id,
+      "rejected",
+      transaction.amount,
+    );
+    return res.json({
+      success: true,
+      msg: "Deposit rejected",
+      notificationSent,
+    });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ msg: "Server error" });

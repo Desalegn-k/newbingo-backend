@@ -8,6 +8,9 @@ let rejectionResult;
 let rejectionQuery;
 let adminRows;
 let adminQuery;
+let pendingDeposit;
+let notificationUsers;
+let sentMessages;
 const dbModule = new Module(dbPath);
 dbModule.filename = dbPath;
 dbModule.loaded = true;
@@ -17,6 +20,12 @@ dbModule.exports = {
     if (args[0].includes("UPDATE transactions")) {
       rejectionQuery = args;
       return [rejectionResult, []];
+    }
+    if (args[0].includes("SELECT user_id, amount")) {
+      return [[pendingDeposit].filter(Boolean), []];
+    }
+    if (args[0].includes("SELECT telegram_id")) {
+      return [notificationUsers, []];
     }
     adminQuery = args;
     return [adminRows, []];
@@ -29,6 +38,7 @@ const {
   getPendingDeposits,
   rejectDeposit,
 } = require("../controllers/depositController");
+const { setTelegramBot } = require("../services/telegramNotifications");
 
 function createConnection(transaction) {
   const queries = [];
@@ -71,7 +81,20 @@ function createResponse() {
   };
 }
 
+function configureTestTelegramBot() {
+  sentMessages = [];
+  notificationUsers = [{ telegram_id: "tg-user-7" }];
+  setTelegramBot({
+    api: {
+      sendMessage: async (telegramId, message) => {
+        sentMessages.push({ telegramId, message });
+      },
+    },
+  });
+}
+
 test("deposit approval credits balance and stores approved status atomically", async () => {
+  configureTestTelegramBot();
   connection = createConnection({
     id: 11,
     type: "deposit",
@@ -100,6 +123,8 @@ test("deposit approval credits balance and stores approved status atomically", a
     ),
     true,
   );
+  assert.match(sentMessages[0].message, /APPROVED/);
+  assert.match(sentMessages[0].message, /125 ETB/);
 });
 
 test("deposit approval does not credit a transaction that is not pending", async () => {
@@ -124,6 +149,8 @@ test("deposit approval does not credit a transaction that is not pending", async
 });
 
 test("deposit rejection changes only a pending deposit", async () => {
+  configureTestTelegramBot();
+  pendingDeposit = { user_id: 7, amount: 125 };
   rejectionResult = { affectedRows: 1 };
   rejectionQuery = null;
   const response = createResponse();
@@ -134,6 +161,8 @@ test("deposit rejection changes only a pending deposit", async () => {
   assert.match(rejectionQuery[0], /status = 'rejected'/);
   assert.match(rejectionQuery[0], /type = 'deposit' AND status = 'pending'/);
   assert.deepEqual(rejectionQuery[1], [11]);
+  assert.match(sentMessages[0].message, /REJECTED/);
+  assert.match(sentMessages[0].message, /125 ETB/);
 
   rejectionResult = { affectedRows: 0 };
   const alreadyProcessedResponse = createResponse();

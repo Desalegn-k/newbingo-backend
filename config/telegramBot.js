@@ -3,6 +3,7 @@ const db = require("./db");
 const User = require("../models/userModel");
 const { createDirectWithdrawRequest } = require("../controllers/withdrawController");
 const { normalizeTelegramPhone } = require("../utils/phoneValidation");
+const { setTelegramBot } = require("../services/telegramNotifications");
 
 const SUPPORT_URL = "https://t.me/BrightBingoSupporter";
 const userLanguages = new Map();
@@ -366,6 +367,7 @@ function startTelegramBot() {
   }
 
   const bot = new Bot(token);
+  setTelegramBot(bot);
   bot.api
     .setMyCommands([
       { command: "start", description: "Open or restart the main menu" },
